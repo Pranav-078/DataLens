@@ -848,3 +848,8 @@ html[data-theme="dark"] .rel-many-to-many-card>small{color:#91a59a}
 html[data-theme="dark"] .rel-uncertainty-box{background:#29251b;border-color:#62512f}
 html[data-theme="dark"] .rel-uncertainty-box h3{color:#d7bd81}
 html[data-theme="dark"] .rel-uncertainty-box ul{color:#c5b48b}
+
+.rel-composite-key-status{font-size:8px!important;color:#9a7850!important;font-weight:600}
+.rel-composite-key-status.valid{color:#5f8656!important}
+html[data-theme="dark"] .rel-composite-key-status{color:#c9a978!important}
+html[data-theme="dark"] .rel-composite-key-status.valid{color:#9bc28e!important}
