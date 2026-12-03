@@ -733,14 +733,25 @@ def _evaluate_pair(
         "trim_whitespace": 0.03,
         "trim_whitespace_casefold": 0.08,
     }
-    best: tuple[float, str, _ContainmentResult, int] | None = None
+    best: tuple[float, float, str, _ContainmentResult, int] | None = None
     parent_raw_values = list(parent_values)
-    for method, penalty in normalization_penalties.items():
+    normalization_methods = ["exact_string"]
+    if raw_containment.containment < 1.0:
+        if parent_profile.inferred_type == "string" or child_profile.inferred_type == "string":
+            normalization_methods.append("trim_whitespace")
+        if parent_profile.inferred_type == "string" and child_profile.inferred_type == "string":
+            normalization_methods.append("trim_whitespace_casefold")
+
+    for method in normalization_methods:
+        penalty = normalization_penalties[method]
         normalized_parent = [_normalize_identifier(value, method) for value in parent_raw_values]
         if len(set(normalized_parent)) != len(normalized_parent):
             continue
 
-        containment_result = _compute_containment_cached(parent_values, child_counts, method)
+        containment_result = (
+            raw_containment if method == "exact_string"
+            else _compute_containment_cached(parent_values, child_counts, method)
+        )
         if containment_result.containment < MIN_CONTAINMENT:
             continue
 
@@ -758,13 +769,26 @@ def _evaluate_pair(
         )
         if confidence < MIN_CONFIDENCE_TO_REPORT:
             continue
-        if best is None or confidence > best[0]:
-            best = (confidence, method, containment_result, child_normalization_collisions)
+        if (
+            best is None
+            or containment_result.containment > best[0]
+            or (
+                containment_result.containment == best[0]
+                and confidence > best[1]
+            )
+        ):
+            best = (
+                containment_result.containment,
+                confidence,
+                method,
+                containment_result,
+                child_normalization_collisions,
+            )
 
     if best is None:
         return None
 
-    confidence, normalization_method, containment_result, child_normalization_collisions = best
+    _, confidence, normalization_method, containment_result, child_normalization_collisions = best
     normalization_penalty = normalization_penalties[normalization_method]
     normalized_child_distinct_count = len({
         _normalize_identifier(value, normalization_method) for value in child_counts
