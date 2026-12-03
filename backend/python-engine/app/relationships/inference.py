@@ -211,6 +211,38 @@ def _is_parent_candidate(profile: ColumnProfile) -> bool:
     return True
 
 
+def _table_name_variants(table_name: str) -> set[str]:
+    """Return normalized singular/plural forms used for FK-name hints."""
+    token = re.sub(r"[^a-z0-9]+", "_", table_name.lower()).strip("_")
+    variants = {token}
+    if token.endswith("ies") and len(token) > 3:
+        variants.add(token[:-3] + "y")
+    elif token.endswith("s") and len(token) > 1 and not token.endswith("ss"):
+        variants.add(token[:-1])
+    return variants
+
+
+def _looks_like_foreign_key_column(
+    table_name: str,
+    column_name: str,
+    all_table_names: set[str],
+) -> bool:
+    """Avoid promoting a unique FK column into a reversed parent key.
+
+    For example, tickets.customer_id may be unique in a particular export,
+    but its normalized name identifies customers as the referenced table.
+    It must not become a competing parent for customers.customer_id or
+    orders.customer_id merely because its observed values are unique.
+    """
+    column_token = _normalize_token(column_name)
+    if not column_token:
+        return False
+    for other_table in all_table_names - {table_name}:
+        if column_token in _table_name_variants(other_table):
+            return True
+    return False
+
+
 def _count_non_missing_values(series: pd.Series) -> Counter[str]:
     """Count each distinct non-missing value once per column.
 
@@ -367,11 +399,17 @@ def infer_relationships(
         return source_profiles_cache[key]
 
     parent_candidates: list[tuple[str, str, ColumnProfile]] = []
+    all_table_names = set(profiles_by_table)
     for table_name, columns in profiles_by_table.items():
         for column_name in columns:
             try:
                 source_profile = source_profile_for(table_name, column_name)
-                if _is_parent_candidate(source_profile):
+                if (
+                    _is_parent_candidate(source_profile)
+                    and not _looks_like_foreign_key_column(
+                        table_name, column_name, all_table_names
+                    )
+                ):
                     parent_candidates.append((table_name, column_name, source_profile))
             except Exception:
                 continue  # malformed profiles/columns are safely excluded
