@@ -270,6 +270,19 @@ describe("GET /projects/:projectId/versions/:versionId/issues", () => {
 });
 
 describe("GET /projects/:projectId/versions/:versionId/relationships", () => {
+  it("returns the saved profile mode for the relationship diagnostics UI", async () => {
+    const { project, version } = await seedFullVersion();
+    await db.datasetVersion.update({
+      where: { id: version.id },
+      data: { label: "FAST PREVIEW - sampled profile" },
+    });
+
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.profileMode).toBe("fast");
+  });
+
   it("returns relationships with resolved parent/child table and column names", async () => {
     const { project, version, relationship } = await seedFullVersion();
     const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
