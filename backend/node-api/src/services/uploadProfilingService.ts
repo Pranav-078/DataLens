@@ -126,7 +126,7 @@ export async function processUpload(
       findingCount: profilingResult.findingCount,
       issueCount: aggregatedIssues.length,
       relationshipCount: profilingResult.relationships.length,
-      primaryKeyCandidateCount: (profilingResult.primaryKeyCandidates ?? []).length,
+      primaryKeyCandidateCount: (profilingResult.primaryKeyCandidates ?? []).filter(candidate => candidate.is_primary_key_candidate).length,
       profileMode: profilingResult.profileMode ?? profileMode,
       sampleSizePerTable: profilingResult.sampleSizePerTable ?? null,
     };
