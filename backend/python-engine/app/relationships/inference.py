@@ -92,7 +92,9 @@ MIN_PARENT_DISTINCT_COUNT = 20
 MIN_SMALL_LOOKUP_DISTINCT_COUNT = 3
 MIN_SMALL_LOOKUP_CHILD_ROWS = 20
 MAX_SMALL_LOOKUP_CONFIDENCE = 0.64
-PARENT_CANDIDATE_TYPES = frozenset({"integer", "string"})
+# Date values are safe key candidates only when both sides infer as dates
+# and their original normalized string representations match exactly.
+PARENT_CANDIDATE_TYPES = frozenset({"integer", "string", "date"})
 # High-cardinality categorical strings may be valid identifier candidates in
 # key diagnostics, but relationship inference remains restricted to integer
 # and string types to avoid broadening automatic joins.
