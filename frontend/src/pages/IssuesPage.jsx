@@ -38,12 +38,18 @@ export function IssuesPage({ projectId, versionId }) {
         setIssues(data.issues || []);
         setTotalCount(data.totalCount || 0);
         setTotalCountAll(data.totalCountAll ?? data.totalCount ?? 0);
-        setTotalPages(data.totalPages || 1);
+        const nextTotalPages = data.totalPages || 1;
+        setTotalPages(nextTotalPages);
+        if (page > nextTotalPages) setPage(nextTotalPages);
         setSeverityCounts(data.severityCounts || EMPTY_COUNTS);
       })
       .catch(err => {
         if (!active) return;
         setIssues([]);
+        setTotalCount(0);
+        setTotalCountAll(0);
+        setTotalPages(1);
+        setSeverityCounts(EMPTY_COUNTS);
         setError(getApiError(err));
       })
       .finally(() => {
