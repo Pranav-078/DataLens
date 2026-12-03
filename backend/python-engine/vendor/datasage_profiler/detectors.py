@@ -383,14 +383,17 @@ class StringQualityDetector:
             name = str(column)
             series = context.frame[column]
             empty_rows: List[int] = []
+            whitespace_only_rows: List[int] = []
             casing_groups: Dict[str, List[tuple[int, Any]]] = defaultdict(list)
 
             # One pass per column replaces separate scans for empty values,
             # whitespace/encoding findings, and casing variants.
             for row, value in series.items():
                 row_index = int(row)
-                if isinstance(value, str) and value.strip() == "":
+                if isinstance(value, str) and value == "":
                     empty_rows.append(row_index)
+                elif isinstance(value, str) and value.strip() == "":
+                    whitespace_only_rows.append(row_index)
 
                 if is_missing(value, config.missing_tokens):
                     continue
@@ -441,6 +444,25 @@ class StringQualityDetector:
                         detector=self.name,
                         confidence=1.0,
                         details={"count": len(empty_rows)},
+                    )
+                )
+
+            if whitespace_only_rows:
+                findings.append(
+                    _issue(
+                        issue_type="whitespace_only",
+                        severity="warning",
+                        table=context.table,
+                        column=name,
+                        row_reference={"row_indices": whitespace_only_rows},
+                        observed_value=" ",
+                        description=(
+                            f"Column '{name}' contains {len(whitespace_only_rows)} values "
+                            "that contain whitespace only; these are not empty CSV fields."
+                        ),
+                        detector=self.name,
+                        confidence=1.0,
+                        details={"count": len(whitespace_only_rows)},
                     )
                 )
 
