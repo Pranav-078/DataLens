@@ -200,6 +200,8 @@ export async function getVersionRelationships(req: Request, res: Response) {
         : column.isPkCandidate ? "primary_key_candidate" : "not_evaluated",
       isPrimaryKeyCandidate: Boolean(column.isPkCandidate),
       isReferenceKeyCandidate: Boolean(evidence.is_reference_key_candidate),
+      isSmallLookupCandidate: Boolean(evidence.is_small_lookup_candidate),
+      reviewNotes: Array.isArray(evidence.review_notes) ? evidence.review_notes : [],
       confidence: column.pkConfidence === null || column.pkConfidence === undefined
         ? null
         : Number(column.pkConfidence),
