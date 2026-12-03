@@ -61,10 +61,10 @@ function EvidencePanel({ item }) {
     </div>
     <div className="rel-inspector-badges">
       <span className={"rel-confidence " + bandClass(item.confidenceBand)}>{humanize(item.confidenceBand || "candidate")} confidence</span>
-      <span className="rel-inferred-badge">Inferred · 1 to many</span>
+      <span className="rel-inferred-badge">Inferred · {item.evidence?.relationship_shape === "one_to_one" ? "1 to 1" : "1 to many"}</span>
     </div>
     <div className="rel-inspector-metrics">
-      <Metric title="CONFIDENCE" value={percent(item.confidence)} note="Inference score"/>
+      <Metric title="CONFIDENCE" value={percent(item.confidence)} note="Heuristic score, not a probability"/>
       <Metric title="VALUE OVERLAP" value={percent(item.valueOverlap)} note="Child values in parent"/>
       <Metric title="ORPHANS" value={count(item.orphanCount)} note="Unmatched child values" tone={n(item.orphanCount) ? "warning" : "success"}/>
       <Metric title="ORPHAN RATE" value={n(item.orphanPercentage).toFixed(2) + "%"} note="Of checked child values"/>
