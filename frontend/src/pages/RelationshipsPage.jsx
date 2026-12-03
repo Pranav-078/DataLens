@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight, CheckCircle2, ChevronRight, CircleAlert, GitBranch,
+  ArrowRight, CheckCircle2, ChevronRight, CircleAlert, GitBranch, Info,
   Link2, Network, RefreshCw, Search, ShieldCheck, Table2,
   Workflow, X
 } from "lucide-react";
