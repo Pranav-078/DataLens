@@ -45,7 +45,7 @@ def test_relationship_metrics_calculate_negative_rates_only_with_declared_univer
     assert result["false_positives"] == 1
     assert result["false_negatives"] == 0
     assert result["true_negatives"] == 2
-    assert result["false_positive_rate"] == 1 / 3
+    assert result["false_positive_rate"] == 0.333333
     assert result["false_negative_rate"] == 0.0
     assert result["accuracy"] == 0.75
     assert result["candidate_universe_count"] == 4
