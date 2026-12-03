@@ -275,7 +275,6 @@ class StructuralColumnDetector:
             # them as a cheap prefilter so hashing is only performed when at
             # least two columns could plausibly be duplicates.
             signature = (
-                profile.inferred_type,
                 profile.non_null_count,
                 profile.unique_count,
                 profile.null_count,
