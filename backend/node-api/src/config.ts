@@ -45,6 +45,7 @@ const envSchema = z.object({
   // Bound embedding requests for one uploaded document to protect provider
   // quotas and prevent unexpectedly long synchronous indexing requests.
   RAG_MAX_DOCUMENT_CHUNKS: z.coerce.number().int().min(1).max(1000).default(250),
+  RAG_EMBEDDING_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(3),
 
   AUTH_ENABLED: z.preprocess(
     value => value === undefined || value === "" ? "false" : value,
