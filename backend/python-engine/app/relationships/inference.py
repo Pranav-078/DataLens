@@ -555,6 +555,7 @@ def infer_many_to_many_relationships(
 def analyze_primary_key_candidates(
     tables: dict[str, pd.DataFrame],
     table_profiles: list[DatasetProfile],
+    profile_mode: str = "full",
 ) -> list[dict[str, Any]]:
     """Return exact full-source key diagnostics for every table column.
 
@@ -656,6 +657,8 @@ def analyze_primary_key_candidates(
                 "duplicate_rows_count": duplicate_rows,
                 "rejection_reasons": rejection_reasons,
                 "statistics_source": "full_source",
+                "type_inference_source": "sampled_profile" if profile_mode == "fast" else "full_source",
+                "profile_mode": profile_mode,
             })
 
     return sorted(
