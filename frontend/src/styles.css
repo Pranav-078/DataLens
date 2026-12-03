@@ -841,3 +841,10 @@ html[data-theme="dark"] .rel-many-to-many-route strong{color:#d2e0d6}
 html[data-theme="dark"] .rel-many-to-many-card>span{color:#9aada4}
 html[data-theme="dark"] .rel-many-to-many-card>span b{color:#c1d8c5}
 html[data-theme="dark"] .rel-many-to-many-card>small{color:#91a59a}
+
+.rel-uncertainty-box{border:1px solid #f0e4c7;border-radius:8px;background:#fffaf0;padding:10px 12px}
+.rel-uncertainty-box h3{color:#92723d}
+.rel-uncertainty-box ul{margin:7px 0 0;padding-left:17px;color:#8c7956;font-size:9px;line-height:1.6}
+html[data-theme="dark"] .rel-uncertainty-box{background:#29251b;border-color:#62512f}
+html[data-theme="dark"] .rel-uncertainty-box h3{color:#d7bd81}
+html[data-theme="dark"] .rel-uncertainty-box ul{color:#c5b48b}
