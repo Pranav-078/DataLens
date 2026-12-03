@@ -17,7 +17,6 @@ entirely Node's responsibility (Phase 2 Slice C).
 
 from __future__ import annotations
 
-import csv
 import io
 from time import perf_counter
 from typing import Literal, Optional
@@ -143,36 +142,63 @@ class ProfileRelationshipsResponse(BaseModel):
     relationships: list[RelationshipPayload]
 
 
-def _load_csv_string(csv_content: str) -> pd.DataFrame:
-    """Parse validated CSV text without collapsing distinct blank categories.
+def _remove_truly_empty_csv_records(csv_content: str) -> str:
+    """Remove only physically empty records, matching Node's skip_empty_lines.
 
-    csv.reader is used for the record boundary because pandas'
-    skip_blank_lines=True also skips whitespace-only records, while Node's
-    csv-parse skip_empty_lines=true skips only truly empty records. Building
-    the DataFrame from parsed records preserves quoted empty fields and
-    whitespace-only values as separate source values.
+    A lightweight quote-aware line scan preserves whitespace-only records and
+    blank lines inside quoted multiline fields. Pandas then performs the actual
+    CSV parsing with its fast C engine.
     """
-    reader = csv.reader(io.StringIO(csv_content, newline=""), strict=True)
-    records: list[list[str]] = []
-    for record in reader:
-        if not record:
+    source = io.StringIO(csv_content, newline="")
+    filtered = io.StringIO()
+    in_quotes = False
+    field_start = True
+
+    for line in source:
+        if not in_quotes and line.rstrip("\\r\\n") == "":
             continue
-        if records and len(record) != len(records[0]):
-            raise ValueError(
-                f"CSV row has {len(record)} fields; expected {len(records[0])}."
-            )
-        records.append(record)
+        filtered.write(line)
 
-    if not records:
-        raise ValueError("CSV contains no header or data rows.")
-    header = records[0]
-    normalized_headers = [name.strip() for name in header]
-    if len(normalized_headers) != len(set(normalized_headers)):
-        raise ValueError("CSV contains duplicate column names.")
-    if len(records) < 2:
-        raise ValueError("CSV contains a header but no data rows.")
+        index = 0
+        while index < len(line):
+            char = line[index]
+            if in_quotes:
+                if char == '"':
+                    if index + 1 < len(line) and line[index + 1] == '"':
+                        index += 2
+                        continue
+                    in_quotes = False
+            elif char == ",":
+                field_start = True
+            elif char == '"' and field_start:
+                in_quotes = True
+                field_start = False
+            elif char in "\\r\\n":
+                field_start = True
+            else:
+                field_start = False
+            index += 1
 
-    return pd.DataFrame(records[1:], columns=header, dtype=str)
+    return filtered.getvalue()
+
+
+def _load_csv_string(csv_content: str) -> pd.DataFrame:
+    """Read every CSV value as text while preserving blank-value categories.
+
+    Node's csv-parse skips only truly empty records. Pandas' default blank-line
+    skipping also drops whitespace-only records, so remove only true empty
+    records with a quote-aware scan and delegate the heavy parse to Pandas'
+    C engine. Quoted empty fields and whitespace-only values remain distinct.
+    """
+    normalized_csv = _remove_truly_empty_csv_records(csv_content)
+    return pd.read_csv(
+        io.StringIO(normalized_csv),
+        dtype=str,
+        keep_default_na=False,
+        na_filter=False,
+        skip_blank_lines=False,
+        engine="c",
+    )
 
 
 @router.post("/internal/profile/tables", response_model=ProfileTablesResponse)
