@@ -161,7 +161,7 @@ def _remove_truly_empty_csv_records(csv_content: str) -> str:
             continue
         filtered.write(line)
 
-        index = 1 if line.startswith("\\ufeff") else 0
+        index = 1 if line.startswith(chr(0xFEFF)) else 0
         while index < len(line):
             char = line[index]
             if in_quotes:
