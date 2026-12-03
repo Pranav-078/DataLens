@@ -1,5 +1,3 @@
-import pandas as pd
-
 from app.api.profile_tables import _load_csv_string, _remove_truly_empty_csv_records
 
 
@@ -24,5 +22,6 @@ def test_quote_aware_filter_preserves_delimiters_and_escaped_quotes():
 
 
 def test_pandas_c_parser_keeps_whitespace_only_single_column_records():
-    frame = _load_csv_string("value\n   \n\\t\ntext\n")
-    assert frame["value"].tolist() == ["   ", "\\t", "text"]
+    tab = chr(9)
+    frame = _load_csv_string("value\\n   \\n" + tab + "\\ntext\\n")
+    assert frame["value"].tolist() == ["   ", tab, "text"]
