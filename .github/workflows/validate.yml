@@ -3,16 +3,11 @@ name: Validate DataLens
 on:
   push:
     branches:
-      - chore/reorganize-project-structure
-      - fix/compact-profiler-results
-      - fix/relationship-intelligence
-      - release/production-readiness
+      - main
   pull_request:
     branches:
       - main
-      - fix/track-registration-rate-limit
-      - fix/compact-profiler-results
-      - release/production-readiness
+  workflow_dispatch:
 
 permissions:
   contents: read
