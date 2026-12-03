@@ -42,7 +42,7 @@ export interface ColumnProfileSummary {
   inferredType: string;
   nullCount: number;
   nullPercentage: number;
-  nonNullCount: number;
+  nonNullCount?: number;
   distinctCount: number;
   uniquenessRatio: number | null;
   emptyStringCount?: number;
