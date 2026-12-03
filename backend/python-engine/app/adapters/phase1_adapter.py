@@ -50,6 +50,7 @@ _DIMENSION_BY_ISSUE_TYPE: dict[str, str] = {
     "casing_inconsistency": "consistency",
     "inconsistent_categorical_value": "consistency",
     "empty_string": "completeness",
+    "whitespace_only": "completeness",
     "required_field_missing": "completeness",
 }
 
