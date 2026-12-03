@@ -300,6 +300,38 @@ describe("GET /projects/:projectId/versions/:versionId/relationships", () => {
   });
 });
 
+describe("GET /projects/:projectId/versions/:versionId/relationships primary key candidates", () => {
+  it("returns persisted candidate status, confidence and rejection evidence", async () => {
+    const { project, version, idColumn } = await seedFullVersion();
+    const column = db._fake.columns.get(idColumn.id);
+    Object.assign(column, {
+      isPkCandidate: true,
+      pkConfidence: 1,
+      pkCandidateEvidence: {
+        candidate_status: "primary_key_candidate",
+        is_reference_key_candidate: true,
+        rejection_reasons: [],
+        distinct_count: 30,
+        duplicate_rows_count: 0,
+        missing_percentage: 0,
+      },
+    });
+
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.primaryKeyCandidates).toContainEqual(expect.objectContaining({
+      tableName: "customers",
+      columnName: "id",
+      candidateStatus: "primary_key_candidate",
+      isPrimaryKeyCandidate: true,
+      isReferenceKeyCandidate: true,
+      confidence: 1,
+      rejectionReasons: [],
+    }));
+  });
+});
+
 describe("GET /projects/:projectId/versions/:versionId/relationships many-to-many summaries", () => {
   it("returns deduplicated bridge summaries stored in relationship evidence", async () => {
     const group = {
