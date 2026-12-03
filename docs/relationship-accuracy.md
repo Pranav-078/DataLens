@@ -80,3 +80,18 @@ labels; accuracy claims cannot.
   exact containment. Such candidates are capped as weak and excluded from
   referential-integrity scoring until a user confirms them.
 - Confidence remains a heuristic score, not a calibrated probability.
+
+## Metric interpretation
+
+The foreign-key CLI report also includes false-negative rate and, when the
+candidate universe is supplied, false-positive rate and accuracy. For this
+fixture evaluator the explicit negative-class universe is every directed
+cross-table column pair in the supplied CSV dataset. This is meaningful only
+when the ground-truth manifest is exhaustive for that dataset. The report
+names this denominator explicitly; do not compare its false-positive rate
+with a benchmark that uses a different candidate universe. If a caller uses
+the metrics helper without a candidate universe, false-positive rate, true
+negatives and accuracy are returned as null rather than inferred from an
+arbitrary denominator. Many-to-many metrics currently report exact-set
+precision, recall, F1, false positives and false negatives; a separate
+many-to-many candidate universe has not been defined.
