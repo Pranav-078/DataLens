@@ -73,7 +73,7 @@ import pandas as pd
 from app import _vendor_path  # noqa: F401  (must run before importing datasage_profiler)
 from datasage_profiler.config import ProfilerConfig
 from datasage_profiler.models import ColumnProfile, DatasetProfile
-from datasage_profiler.utils import is_missing
+from datasage_profiler.utils import is_missing, is_null_value
 
 # ──────────────────────────────────────────────────────────────────────
 # Named thresholds — Phase 2 design constants. Deliberately NOT scattered
@@ -194,12 +194,27 @@ def _confidence_band(confidence: float) -> str:
     return "low"
 
 
+def _missing_percentage(profile: ColumnProfile) -> float:
+    total_count = (
+        profile.non_null_count
+        + profile.null_count
+        + profile.empty_string_count
+        + profile.whitespace_only_count
+    )
+    if total_count == 0:
+        return 100.0
+    missing_count = profile.null_count + profile.empty_string_count + profile.whitespace_only_count
+    return 100.0 * missing_count / total_count
+
+
 def _is_parent_candidate(profile: ColumnProfile) -> bool:
     if profile.non_null_count == 0:
         return False
     if profile.inferred_type not in PARENT_CANDIDATE_TYPES:
         return False
-    if profile.null_percentage > MAX_PARENT_NULL_PCT:
+    # Empty and whitespace-only identifiers are missing keys too, even though
+    # the main profiler reports them separately from true null tokens.
+    if _missing_percentage(profile) > MAX_PARENT_NULL_PCT:
         return False
     uniqueness_ratio = profile.unique_count / profile.non_null_count
     # A candidate labelled as a unique parent key must be genuinely unique;
@@ -315,11 +330,18 @@ def _source_column_profile(
     """
     non_null_count = sum(source_counts.values())
     row_count = len(source_series)
-    null_count = max(0, row_count - non_null_count)
+    null_count = sum(
+        1 for value in source_series.array
+        if is_null_value(value, _MISSING_TOKENS)
+    )
     null_percentage = (100.0 * null_count / row_count) if row_count else 100.0
     empty_string_count = sum(
         1 for value in source_series.array
         if isinstance(value, str) and value == ""
+    )
+    whitespace_only_count = sum(
+        1 for value in source_series.array
+        if isinstance(value, str) and value != "" and value.strip() == ""
     )
     return ColumnProfile(
         name=sampled_profile.name,
@@ -329,6 +351,7 @@ def _source_column_profile(
         null_count=null_count,
         null_percentage=null_percentage,
         empty_string_count=empty_string_count,
+        whitespace_only_count=whitespace_only_count,
     )
 
 
@@ -465,7 +488,7 @@ def infer_relationships(
                     # increase child cardinality beyond the parent domain.
                     # That would hide precisely the referential-integrity defect
                     # this engine is intended to measure.
-                    if source_child_profile.null_percentage > MAX_CHILD_NULL_PCT:
+                    if _missing_percentage(source_child_profile) > MAX_CHILD_NULL_PCT:
                         continue
 
                     evaluated_pairs += 1
@@ -566,7 +589,8 @@ def _evaluate_pair(
 
     name_sim = name_similarity(parent_table, parent_column, child_table, child_column)
     type_score = type_exactness(parent_profile.inferred_type, child_profile.inferred_type)
-    null_rate_score = 1.0 - (child_profile.null_percentage / 100.0)
+    child_missing_percentage = _missing_percentage(child_profile)
+    null_rate_score = 1.0 - (child_missing_percentage / 100.0)
 
     confidence = round(
         CONFIDENCE_WEIGHT_CONTAINMENT * containment_result.containment
@@ -594,16 +618,31 @@ def _evaluate_pair(
         "parent_uniqueness": round(parent_profile.unique_count / parent_profile.non_null_count, 6),
         "parent_distinct_count": parent_profile.unique_count,
         "parent_null_percentage": parent_profile.null_percentage,
+        "parent_missing_percentage": _missing_percentage(parent_profile),
+        "parent_null_count": parent_profile.null_count,
+        "parent_empty_string_count": parent_profile.empty_string_count,
+        "parent_whitespace_only_count": parent_profile.whitespace_only_count,
         "child_distinct_count": child_profile.unique_count,
         "child_uniqueness": round(child_uniqueness, 6),
         "child_null_percentage": child_profile.null_percentage,
+        "child_missing_percentage": child_missing_percentage,
+        "child_null_count": child_profile.null_count,
+        "child_empty_string_count": child_profile.empty_string_count,
+        "child_whitespace_only_count": child_profile.whitespace_only_count,
+        "child_missing_count": child_profile.null_count + child_profile.empty_string_count + child_profile.whitespace_only_count,
+        "child_row_count": (
+            child_profile.non_null_count + child_profile.null_count
+            + child_profile.empty_string_count + child_profile.whitespace_only_count
+        ),
         "child_checked_count": containment_result.child_checked_count,
         "matched_child_values": containment_result.matched_distinct_count,
         "unmatched_distinct_child_values": containment_result.orphan_distinct_count,
         "unmatched_child_rows": containment_result.orphan_count,
         "child_non_null_count": containment_result.child_checked_count,
-        "child_null_count": child_profile.null_count,
-        "parent_row_count": parent_profile.non_null_count + parent_profile.null_count,
+        "parent_row_count": (
+            parent_profile.non_null_count + parent_profile.null_count
+            + parent_profile.empty_string_count + parent_profile.whitespace_only_count
+        ),
         "parent_duplicate_key_count": sum(1 for count in parent_values.values() if count > 1),
         "relationship_shape": relationship_shape,
         "statistics_source": "full_source",
