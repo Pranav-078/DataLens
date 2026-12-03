@@ -618,7 +618,7 @@ def analyze_primary_key_candidates(
                 rejection_reasons.append("unsupported_identifier_data_type")
             if non_missing_count == 0:
                 rejection_reasons.append("no_non_missing_values")
-            if not enough_distinct_values:
+            if not enough_distinct_values and not eligible_small_lookup_key:
                 rejection_reasons.append("fewer_than_minimum_20_distinct_values")
             if duplicate_key_values:
                 rejection_reasons.append("duplicate_non_null_key_values")
@@ -642,6 +642,8 @@ def analyze_primary_key_candidates(
                 ["small_lookup_requires_exact_high_confidence_child_match"]
                 if eligible_small_lookup_key else []
             )
+            if eligible_small_lookup_key and missing_count:
+                review_notes.append("nullable_lookup_key_is_not_a_strict_primary_key")
             status = (
                 "primary_key_candidate" if is_primary_key_candidate
                 else "reference_key_candidate" if eligible_reference_key
