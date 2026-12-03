@@ -66,6 +66,48 @@ export interface RetrievalEvaluation {
 }
 
 /**
+ * Run asynchronous work with a fixed upper bound on in-flight operations.
+ * Results retain input order. Once a mapper fails, no new work is scheduled;
+ * already-running operations are awaited before the original error is rethrown.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R> | R,
+): Promise<R[]> {
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new Error("concurrency must be a positive integer.");
+  }
+  if (items.length === 0) return [];
+
+  const results = new Array<R>(items.length);
+  const workerCount = Math.min(items.length, concurrency);
+  let nextIndex = 0;
+  let failed = false;
+  let firstError: unknown;
+
+  const worker = async (): Promise<void> => {
+    while (!failed) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await mapper(items[index]!, index);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          firstError = error;
+        }
+        return;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (failed) throw firstError;
+  return results;
+}
+
+/**
  * Split text on paragraph/line boundaries where possible. Markdown headings
  * are carried into chunk metadata so retrieved evidence can be located later.
  * PDF extraction currently returns a text stream, so pageNumber remains null
