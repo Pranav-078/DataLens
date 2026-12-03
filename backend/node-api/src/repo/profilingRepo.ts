@@ -311,6 +311,7 @@ export async function replaceVersionRelationships(
     );
 
     await tx.inferredRelationship.deleteMany({ where: { versionId: params.versionId } });
+    const relationshipsForScoring: ProfileRelationship[] = [];
     for (const rel of params.relationships) {
       const parentTableId = tableIdByName.get(rel.parent_table);
       const childTableId = tableIdByName.get(rel.child_table);
@@ -339,6 +340,7 @@ export async function replaceVersionRelationships(
         evidence: rel.evidence,
       };
       await tx.inferredRelationship.create({ data: input });
+      relationshipsForScoring.push({ ...rel, status: input.status });
     }
 
     const issueCount = await tx.qualityIssue.count({ where: { versionId: params.versionId } });
@@ -365,7 +367,7 @@ export async function replaceVersionRelationships(
       evidence: issue.evidence,
       fingerprint: issue.fingerprint,
     }));
-    const score = computeQualityScore(issues, params.relationships);
+    const score = computeQualityScore(issues, relationshipsForScoring);
     const scoreData = {
       overallScore: score.overallScore,
       completeness: score.completeness,
