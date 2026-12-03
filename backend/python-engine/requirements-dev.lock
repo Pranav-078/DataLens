@@ -8,11 +8,13 @@ httpcore2==2.16.2
 httptools==0.9.0
 httpx2==2.16.2
 idna==3.20
+ImageHash==4.3.2
 iniconfig==2.3.1
 numpy==2.5.5
 opentelemetry-api==1.45.3
 packaging==26.4
 pandas==2.2.3
+pillow==13.0.0
 pluggy==1.7.0
 pydantic==2.9.2
 pydantic-settings==2.5.2
@@ -21,8 +23,11 @@ Pygments==2.21.0
 pytest==9.2.0
 python-dateutil==4.0.0
 python-dotenv==1.2.4
+python-multipart==0.0.34
 pytz==2026.6
+PyWavelets==1.10.0
 PyYAML==6.0.4
+scipy==1.18.1
 starlette==1.10.0
 truststore==0.10.5
 typing-inspection==0.4.5
