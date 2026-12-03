@@ -283,6 +283,8 @@ export function RelationshipsPage({ projectId, versionId }) {
   const [items, setItems] = useState([]);
   const [tables, setTables] = useState([]);
   const [manyToMany, setManyToMany] = useState([]);
+  const [primaryKeyCandidates, setPrimaryKeyCandidates] = useState([]);
+  const [profileMode, setProfileMode] = useState("full");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState("");
