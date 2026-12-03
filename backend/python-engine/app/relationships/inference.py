@@ -264,6 +264,8 @@ def _column_profiles_by_table(table_profiles: list[DatasetProfile]) -> dict[str,
 def infer_relationships(
     tables: dict[str, "pd.DataFrame"],
     table_profiles: list[DatasetProfile],
+    *,
+    validate_parent_keys_against_source: bool = True,
 ) -> list[RelationshipCandidate]:
     """
     The single public entry point. Takes the same `tables` mapping already
@@ -286,17 +288,11 @@ def infer_relationships(
         sum(len(columns) for columns in profiles_by_table.values()),
     )
 
-    parent_candidates: list[tuple[str, str, ColumnProfile]] = []
-    for table_name, columns in profiles_by_table.items():
-        for column_name, profile in columns.items():
-            try:
-                if _is_parent_candidate(profile):
-                    parent_candidates.append((table_name, column_name, profile))
-            except Exception:
-                continue  # a malformed profile is treated as "not a parent candidate", not a crash
-
-    # Cache each column's non-missing value counts. A column can participate
-    # in many candidate pairs; never rescan its rows for every comparison.
+    # Cache full-source value frequencies once. In fast profiling mode the
+    # supplied ColumnProfile objects describe a sample, while relationship
+    # containment is intentionally evaluated against complete CSV columns.
+    # Parent-key eligibility must use that same complete source or a rare
+    # duplicate/null can be missed by the sample and create a false parent.
     value_counts_cache: dict[tuple[str, str], Counter[str]] = {}
 
     def counts_for(table_name: str, column_name: str) -> Counter[str]:
@@ -304,6 +300,49 @@ def infer_relationships(
         if key not in value_counts_cache:
             value_counts_cache[key] = _count_non_missing_values(tables[table_name][column_name])
         return value_counts_cache[key]
+
+    parent_candidates: list[tuple[str, str, ColumnProfile]] = []
+    for table_name, columns in profiles_by_table.items():
+        for column_name, sampled_profile in columns.items():
+            try:
+                if validate_parent_keys_against_source:
+                    source_counts = counts_for(table_name, column_name)
+                    source_non_null = sum(source_counts.values())
+                    if source_non_null == 0:
+                        continue
+                    source_unique = len(source_counts)
+                    source_uniqueness = source_unique / source_non_null
+                    if (
+                        source_uniqueness < MIN_PARENT_UNIQUENESS
+                        or source_unique < MIN_PARENT_DISTINCT_COUNT
+                    ):
+                        continue
+                    # Re-check null percentage against the full source too;
+                    # profile null percentages may describe only a fast sample.
+                    source_row_count = len(tables[table_name])
+                    source_null_percentage = (
+                        100.0 * (source_row_count - source_non_null) / source_row_count
+                        if source_row_count else 100.0
+                    )
+                    if source_null_percentage > MAX_PARENT_NULL_PCT:
+                        continue
+                    parent_candidates.append((
+                        table_name,
+                        column_name,
+                        ColumnProfile(
+                            name=sampled_profile.name,
+                            inferred_type=sampled_profile.inferred_type,
+                            non_null_count=source_non_null,
+                            unique_count=source_unique,
+                            null_count=source_row_count - source_non_null,
+                            null_percentage=source_null_percentage,
+                            empty_string_count=sampled_profile.empty_string_count,
+                        ),
+                    ))
+                elif _is_parent_candidate(sampled_profile):
+                    parent_candidates.append((table_name, column_name, sampled_profile))
+            except Exception:
+                continue  # malformed profiles/columns are safely excluded
 
     # Counter membership is O(1), so reuse it directly as the parent-value
     # set instead of allocating a second frozenset containing the same keys.
