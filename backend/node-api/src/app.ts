@@ -5,6 +5,7 @@ import { requestId } from "./middleware/requestId.js";
 import { accessLog } from "./middleware/accessLog.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { uploadRouter } from "./modules/uploads/upload.routes.js";
+import { imagesRouter } from "./modules/images/image.routes.js";
 import { projectsRouter } from "./modules/projects/projects.routes.js";
 import { aiRouter } from "./modules/ai/ai.routes.js";
 import { notFoundHandler, errorHandler } from "./errors/errorHandler.js";
@@ -36,6 +37,7 @@ export function createApp() {
   // The legacy administrator and local preview retain their existing access.
   app.use("/projects/:projectId", requireProjectOwnership);
   app.use(uploadRouter);
+  app.use(imagesRouter);
   app.use(projectsRouter);
   app.use(aiRouter);
 
