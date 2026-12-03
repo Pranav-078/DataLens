@@ -359,10 +359,10 @@ def infer_relationships(
     (parent, child) pair — at most one parent per distinct child column,
     per Stage 5's disambiguation policy.
 
-    Never raises for a single bad candidate pair: any unexpected error
-    evaluating one (parent, child) pair is caught and that pair is simply
-    skipped, so one malformed column can never take down the whole
-    inference pass (or, one level up, the whole API request).
+    Isolates unexpected errors at the parent-candidate and candidate-pair
+    boundaries. A malformed column/pair is logged with its table/column
+    context and skipped so it cannot take down the full inference pass;
+    aggregate skip counters are included in the completion log.
     """
     inference_started = perf_counter()
     profiles_by_table = _column_profiles_by_table(table_profiles)
