@@ -914,7 +914,13 @@ def _infer_composite_relationships(
                         if containment < MIN_COMPOSITE_CONTAINMENT:
                             continue
 
+                        orphan_tuples = sorted({
+                            value for value in child_tuples if value not in parent_tuple_set
+                        })
                         orphan_rows = sum(1 for value in child_tuples if value not in parent_tuple_set)
+                        orphan_examples = [
+                            " | ".join(value) for value in orphan_tuples[:MAX_ORPHAN_EXAMPLES]
+                        ]
                         partial_null_rows = len(child_frame) - len(child_complete_frame)
                         name_score = sum(item[1] for item in mapping) / key_size
                         type_score = sum(item[2] for item in mapping) / key_size
@@ -973,7 +979,7 @@ def _infer_composite_relationships(
                             value_overlap=round(containment, 6),
                             orphan_count=orphan_rows,
                             orphan_percentage=orphan_percentage,
-                            orphan_examples=[],
+                            orphan_examples=orphan_examples,
                             evidence=evidence,
                             parent_columns=tuple(parent_key_columns),
                             child_columns=tuple(child_key_columns),
