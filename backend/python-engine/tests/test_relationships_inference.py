@@ -828,3 +828,72 @@ class TestErrorObservability:
         assert result.matched_distinct_count == 1
         assert result.orphan_distinct_count == 1
         assert result.orphan_examples == ["123"]
+
+class TestSmallLookupRelationships:
+    def test_exact_small_lookup_domain_is_reported_as_unconfirmed_candidate(self):
+        statuses = pd.DataFrame({"status": ["open", "pending", "closed", "cancelled", "archived"]})
+        values = ["open", "pending", "closed", "cancelled", "archived"]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "status": [values[i % len(values)] for i in range(30)],
+        })
+        tables = {"statuses": statuses, "orders": orders}
+        result = profile(tables)
+
+        matches = [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "statuses" and item.child_table == "orders"
+            and item.parent_column == "status" and item.child_column == "status"
+        ]
+
+        assert len(matches) == 1
+        assert matches[0].value_overlap == 1.0
+        assert matches[0].confidence <= 0.64
+        assert matches[0].evidence["verification_level"] == "weak_inferred"
+        assert matches[0].evidence["small_lookup_candidate"] is True
+        assert "small_lookup_key_requires_manual_confirmation" in matches[0].evidence["uncertainty_reasons"]
+
+    def test_similar_column_name_with_unrelated_small_domain_is_rejected(self):
+        statuses = pd.DataFrame({"status": ["open", "pending", "closed", "cancelled", "archived"]})
+        values = ["new", "queued", "failed", "done", "unknown"]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "status": [values[i % len(values)] for i in range(30)],
+        })
+        tables = {"statuses": statuses, "orders": orders}
+        result = profile(tables)
+
+        assert not [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "statuses" and item.child_table == "orders"
+        ]
+
+    def test_partial_overlap_in_small_lookup_is_not_promoted(self):
+        statuses = pd.DataFrame({"status": ["open", "pending", "closed", "cancelled", "archived"]})
+        values = ["open", "pending", "closed", "cancelled", "archived"]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "status": [values[i % len(values)] if i < 24 else "unknown" for i in range(30)],
+        })
+        tables = {"statuses": statuses, "orders": orders}
+        result = profile(tables)
+
+        assert not [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "statuses" and item.child_table == "orders"
+        ]
+
+    def test_duplicate_small_parent_values_are_rejected(self):
+        statuses = pd.DataFrame({"status": ["open", "pending", "closed", "closed", "archived"]})
+        values = ["open", "pending", "closed", "archived"]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "status": [values[i % len(values)] for i in range(30)],
+        })
+        tables = {"statuses": statuses, "orders": orders}
+        result = profile(tables)
+
+        assert not [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "statuses" and item.child_table == "orders"
+        ]
