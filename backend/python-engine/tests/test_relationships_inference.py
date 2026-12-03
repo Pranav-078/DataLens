@@ -390,3 +390,43 @@ class TestComputeContainment:
         assert result.containment == 0.0
         assert result.child_checked_count == 0
         assert result.orphan_count == 0  # not an orphan — there's nothing to check
+
+
+
+class TestFullSourceParentValidation:
+    def test_rare_duplicate_in_full_source_prevents_sampled_false_parent(self):
+        customers = pd.DataFrame({
+            "id": [f"C{i:03d}" for i in range(40)] + ["C000"],
+            "name": [f"Customer {i}" for i in range(41)],
+        })
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(40)],
+            "customer_id": [f"C{i:03d}" for i in range(40)],
+        })
+        sampled_profile = profile({
+            "customers": customers.iloc[1:].copy(),
+            "orders": orders,
+        })
+        # The sampled profile sees 40 unique parent ids, but full source has
+        # a duplicate. It must not infer a primary-key relationship from it.
+        assert not any(
+            rel.parent_table == "customers" and rel.child_column == "customer_id"
+            for rel in infer_relationships(
+                {"customers": customers, "orders": orders},
+                sampled_profile.tables,
+            )
+        )
+
+    def test_source_duplicate_rejection_can_be_disabled_for_legacy_callers(self):
+        customers = make_customers(30)
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "customer_id": list(customers["id"]),
+        })
+        source = {"customers": customers, "orders": orders}
+        sampled_profile = profile(source)
+        # Explicit switch keeps a way to use caller-supplied profiles as-is.
+        assert infer_relationships(
+            source, sampled_profile.tables, validate_parent_keys_against_source=False
+        )
+
