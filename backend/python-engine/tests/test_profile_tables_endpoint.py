@@ -81,9 +81,9 @@ def test_profile_endpoint_reports_duplicate_empty_and_constant_columns():
             "tables": [{
                 "tableName": "quality",
                 "csvContent": (
-                    "id,id,,name,constant,empty,source,copy\\n"
-                    "1,2,3,A,X,,alpha,alpha\\n"
-                    "4,5,6,B,X,,beta,beta\\n"
+                    "id,id,,name,constant,empty,source,copy\n"
+                    "1,2,3,A,X,,alpha,alpha\n"
+                    "4,5,6,B,X,,beta,beta\n"
                 ),
             }]
         },
