@@ -494,12 +494,11 @@ class TestFullSourceParentValidation:
 
 
 class TestMixedIdentifierTypes:
-    def test_digit_string_child_can_match_integer_parent_without_losing_leading_zero_semantics(self):
-        # Integer parent IDs are compared as their exact string representation.
-        # A zero-padded child identifier must remain distinct rather than being
-        # silently coerced to the same numeric value.
-        customers = pd.DataFrame({"id": list(range(100, 130))})
-        child_ids = [f"{value:03d}" for value in range(100, 130)]
+    def test_digit_string_child_matches_integer_parent_without_numeric_coercion(self):
+        customers = pd.DataFrame({"id": list(range(1, 31))})
+        child_ids = [str(value) for value in range(1, 31)]
+        child_ids[0] = "001"  # not the same identifier as integer 1
+        child_ids[-1] = "not-a-number"  # keeps the child column string-typed
         orders = pd.DataFrame({
             "order_id": [f"O{i:03d}" for i in range(30)],
             "customer_id": child_ids,
@@ -512,13 +511,14 @@ class TestMixedIdentifierTypes:
             if item.child_table == "orders" and item.child_column == "customer_id"
         ]
 
-        # 100 is represented as "100" by the integer parent but "100" here
-        # because width is three; verify exact membership for the full set.
         assert len(matches) == 1
         relationship = matches[0]
-        assert relationship.value_overlap == 1.0
-        assert relationship.orphan_count == 0
-        assert relationship.evidence["statistics_source"] == "full_source"
+        assert relationship.evidence["parent_type"] == "integer"
+        assert relationship.evidence["child_type"] == "string"
+        assert relationship.evidence["score_terms"]["type_exactness"] == 0.6
+        assert relationship.value_overlap == pytest.approx(28 / 30)
+        assert relationship.orphan_count == 2
+        assert set(relationship.orphan_examples) == {"001", "not-a-number"}
 
 
 class TestErrorObservability:
