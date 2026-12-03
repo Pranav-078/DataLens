@@ -13,6 +13,8 @@ TIMING_KEYS = (
     "csv_load_once",
     "profiling_median",
     "relationship_inference_median",
+    "many_to_many_detection_median",
+    "relationship_analysis_median",
     "profile_plus_inference_median",
 )
 
@@ -47,11 +49,20 @@ def compare(
         raise ValueError("Baseline and candidate reports do not describe identical datasets.")
     before_timings = before["timings_ms"]
     after_timings = after["timings_ms"]
+    def timing_value(report_timings: dict[str, Any], key: str) -> float:
+        if key == "many_to_many_detection_median":
+            return float(report_timings.get(key, 0.0))
+        if key == "relationship_analysis_median":
+            return float(report_timings.get(key, report_timings["relationship_inference_median"]))
+        return float(report_timings[key])
+
     timings = {
         key: {
-            "baseline": before_timings[key],
-            "candidate": after_timings[key],
-            "change_percent": delta_percent(before_timings[key], after_timings[key]),
+            "baseline": timing_value(before_timings, key),
+            "candidate": timing_value(after_timings, key),
+            "change_percent": delta_percent(
+                timing_value(before_timings, key), timing_value(after_timings, key)
+            ),
             "interpretation": "lower_is_better",
         }
         for key in TIMING_KEYS
