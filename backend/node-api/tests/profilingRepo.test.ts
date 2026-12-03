@@ -671,6 +671,15 @@ describe("replaceVersionRelationships — rebuild existing saved versions", () =
     expect(db._fake.issues).toHaveLength(1);
     expect(db._fake.qualityScores[0]?.referentialIntegrity).toBe(100);
 
+    // Recomputing refreshes metrics but must retain the user's saved review.
+    const savedRelationship = db._fake.relationships[0]!;
+    await db.inferredRelationship.updateMany({
+      where: { id: savedRelationship.id, versionId },
+      data: { status: "confirmed" },
+    });
+    await replaceVersionRelationships(db, { versionId, relationships: [rebuilt] });
+    expect(db._fake.relationships[0]?.status).toBe("confirmed");
+
     await replaceVersionRelationships(db, { versionId, relationships: [] });
     expect(db._fake.relationships).toHaveLength(0);
     expect(db._fake.qualityScores[0]?.referentialIntegrity).toBeNull();
