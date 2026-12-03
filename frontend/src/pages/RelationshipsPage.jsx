@@ -304,6 +304,7 @@ export function RelationshipsPage({ projectId, versionId }) {
       setItems(next);
       setTables(relationshipResponse.data.tables || []);
       setManyToMany(relationshipResponse.data.manyToManyRelationships || []);
+      setPrimaryKeyCandidates(relationshipResponse.data.primaryKeyCandidates || []);
       setSelected(current => next.some(item => String(item.id) === String(current)) ? current : String(next[0]?.id ?? ""));
     } catch (err) {
       setError(getApiError(err));
@@ -404,6 +405,29 @@ export function RelationshipsPage({ projectId, versionId }) {
           <span className={group.composite_key_candidate ? "rel-composite-key-status valid" : "rel-composite-key-status"}>{group.composite_key_candidate ? "Composite bridge key candidate" : "Bridge pair is not a complete composite key"}</span>
         </article>)}
       </div>
+    </section>}
+
+    {primaryKeyCandidates.some(candidate => candidate.candidateStatus !== "not_evaluated") && <section className="panel rel-key-candidates-panel">
+      <div className="panel-heading">
+        <div><h3>Primary key candidates</h3><p>Strict primary keys are unique, sufficiently populated and contain no missing identifiers. Nullable unique keys are shown separately.</p></div>
+        <span className="subtle-chip">{primaryKeyCandidates.filter(candidate => candidate.isPrimaryKeyCandidate).length} STRICT CANDIDATE{primaryKeyCandidates.filter(candidate => candidate.isPrimaryKeyCandidate).length === 1 ? "" : "S"}</span>
+      </div>
+      <div className="rel-key-candidate-grid">
+        {primaryKeyCandidates.filter(candidate => candidate.candidateStatus !== "not_evaluated").slice(0, 8).map(candidate => {
+          const status = candidate.isPrimaryKeyCandidate
+            ? "Primary key candidate"
+            : candidate.isReferenceKeyCandidate
+              ? "Nullable unique reference key"
+              : humanize(candidate.candidateStatus || "rejected");
+          const confidence = candidate.confidence == null ? "N/A" : (n(candidate.confidence) * 100).toFixed(1) + "% heuristic";
+          return <article className={"rel-key-candidate-card " + (candidate.isPrimaryKeyCandidate ? "valid" : "")} key={candidate.tableName + "." + candidate.columnName}>
+            <div><strong>{candidate.tableName}.{candidate.columnName}</strong><span>{status}</span></div>
+            <small>{confidence} · {count(candidate.evidence?.distinct_count)} distinct · {count(candidate.evidence?.duplicate_rows_count)} duplicate rows · {n(candidate.evidence?.missing_percentage).toFixed(1)}% missing</small>
+            {candidate.rejectionReasons?.length > 0 && <p>{candidate.rejectionReasons.map(humanize).join(" · ")}</p>}
+          </article>;
+        })}
+      </div>
+      {primaryKeyCandidates.filter(candidate => candidate.candidateStatus !== "not_evaluated").length > 8 && <p className="rel-key-candidate-more">Showing 8 of {primaryKeyCandidates.filter(candidate => candidate.candidateStatus !== "not_evaluated").length} evaluated columns</p>}
     </section>}
 
     <div className="rel-explorer-toolbar">
