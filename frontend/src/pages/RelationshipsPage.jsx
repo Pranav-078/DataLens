@@ -66,8 +66,10 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
     <div className="rel-inspector-metrics">
       <Metric title="CONFIDENCE" value={percent(item.confidence)} note="Heuristic score, not a probability"/>
       <Metric title="VALUE OVERLAP" value={percent(item.valueOverlap)} note="Child values in parent"/>
-      <Metric title="ORPHANS" value={count(item.orphanCount)} note="Unmatched child values" tone={n(item.orphanCount) ? "warning" : "success"}/>
-      <Metric title="ORPHAN RATE" value={n(item.orphanPercentage).toFixed(2) + "%"} note="Of checked child values"/>
+      <Metric title="ORPHAN ROWS" value={count(item.orphanCount)} note="Unmatched non-null child rows" tone={n(item.orphanCount) ? "warning" : "success"}/>
+      <Metric title="DISTINCT ORPHAN VALUES" value={count(item.evidence?.unmatched_distinct_child_values)} note="Unique unmatched child identifiers"/>
+      <Metric title="NON-NULL CHILD ROWS" value={count(item.evidence?.child_non_null_count)} note="Rows included in the orphan-rate denominator"/>
+      <Metric title="ORPHAN RATE" value={n(item.orphanPercentage).toFixed(2) + "%"} note="Of non-null child rows"/>
     </div>
     {Array.isArray(item.orphanExamples) && item.orphanExamples.length > 0 && <section className="rel-inspector-section rel-orphan-box">
       <h3><CircleAlert size={14}/> Sample orphan values</h3>
@@ -273,6 +275,7 @@ function RelationshipGraph({
 export function RelationshipsPage({ projectId, versionId }) {
   const [items, setItems] = useState([]);
   const [tables, setTables] = useState([]);
+  const [manyToMany, setManyToMany] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState("");
@@ -293,6 +296,7 @@ export function RelationshipsPage({ projectId, versionId }) {
       const next = relationshipResponse.data.relationships || [];
       setItems(next);
       setTables(relationshipResponse.data.tables || []);
+      setManyToMany(relationshipResponse.data.manyToManyRelationships || []);
       setSelected(current => next.some(item => String(item.id) === String(current)) ? current : String(next[0]?.id ?? ""));
     } catch (err) {
       setError(getApiError(err));
@@ -327,7 +331,9 @@ export function RelationshipsPage({ projectId, versionId }) {
     try {
       const response = await rebuildVersionRelationships(projectId, versionId);
       await load();
-      setNotice(response.data.message || `Relationship rebuild completed: ${response.data.relationshipCount} link(s) found.`);
+      const linkCount = response.data.relationships?.length ?? 0;
+      const bridgeCount = response.data.manyToManyRelationships?.length ?? 0;
+      setNotice(`Relationship rebuild completed: ${linkCount} link(s) and ${bridgeCount} many-to-many path(s) found.`);
     } catch (err) {
       setError(getApiError(err));
     } finally {
@@ -350,7 +356,7 @@ export function RelationshipsPage({ projectId, versionId }) {
     // Keep the orphan KPI aligned with the active table/search/filter scope.
     // The inspector is scoped to one selected relationship; the dashboard
     // metric represents the sum across currently visible relationships.
-    orphans: visible.reduce((sum, item) => sum + n(item.orphanCount), 0),
+    relationshipsWithOrphans: visible.filter(item => n(item.orphanCount) > 0).length,
     confidence: items.length ? items.reduce((sum, item) => sum + n(item.confidence), 0) / items.length : 0,
     columns: tables.reduce((sum, table) => sum + (table.columns?.length || 0), 0),
   }), [items, tables, visible]);
@@ -374,8 +380,24 @@ export function RelationshipsPage({ projectId, versionId }) {
       <Metric title="INFERRED RELATIONSHIPS" value={count(summary.relationships)} note="Candidate links detected"/>
       <Metric title="TABLES ANALYZED" value={count(summary.tables)} note={count(summary.columns) + " columns profiled"}/>
       <Metric title="AVERAGE CONFIDENCE" value={percent(summary.confidence)} note="Mean inference confidence"/>
-      <Metric title="VISIBLE ORPHAN VALUES" value={count(summary.orphans)} note="Unmatched child rows across visible links" tone={summary.orphans ? "warning" : "success"}/>
+      <Metric title="LINKS WITH ORPHANS" value={count(summary.relationshipsWithOrphans)} note="Each relationship counted once; row totals are shown per link" tone={summary.relationshipsWithOrphans ? "warning" : "success"}/>
     </div>
+
+    {manyToMany.length > 0 && <section className="panel rel-many-to-many-panel">
+      <div className="panel-heading">
+        <div><h3>Many-to-many relationships</h3><p>Detected through complete, unique bridge-table key pairs.</p></div>
+        <span className="subtle-chip">{manyToMany.length} VERIFIED BRIDGE PATH{manyToMany.length === 1 ? "" : "S"}</span>
+      </div>
+      <div className="rel-many-to-many-grid">
+        {manyToMany.map(group => <article className="rel-many-to-many-card" key={group.id}>
+          <div className="rel-many-to-many-route">
+            <strong>{group.left_parent_table}</strong><ArrowRight size={14}/><strong>{group.right_parent_table}</strong>
+          </div>
+          <span>Through <b>{group.bridge_table}</b></span>
+          <small>{count(group.complete_pair_rows)} complete pairs · {count(group.distinct_pair_count)} unique pairs · {n(group.pair_coverage_percentage).toFixed(1)}% bridge coverage</small>
+        </article>)}
+      </div>
+    </section>}
 
     <div className="rel-explorer-toolbar">
       <div className="rel-view-switch" role="tablist" aria-label="Relationship view">
