@@ -46,20 +46,6 @@ services:
     command: ["npx", "prisma", "migrate", "deploy"]
 
   api:
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      target: runtime
-      args:
-        VITE_API_BASE_URL: /api
-    restart: unless-stopped
-    ports:
-      - "5173:8080"
-    depends_on:
-      api:
-        condition: service_healthy
-
     build: ./backend/node-api
     restart: unless-stopped
     environment:
@@ -99,6 +85,20 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: runtime
+      args:
+        VITE_API_BASE_URL: /api
+    restart: unless-stopped
+    ports:
+      - "5173:8080"
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   db_data:
