@@ -29,7 +29,7 @@ from app import _vendor_path  # noqa: F401  (must run before importing datasage_
 from datasage_profiler.engine import DataProfiler
 
 from app.adapters.phase1_adapter import aggregate_profile_result
-from app.relationships.inference import infer_relationships
+from app.relationships.inference import infer_many_to_many_relationships, infer_relationships
 from app.logging_config import logger
 
 router = APIRouter()
@@ -128,6 +128,7 @@ class ProfileTablesResponse(BaseModel):
     findings: list[FindingPayload]
     aggregatedIssues: list[AggregatedIssuePayload]
     relationships: list[RelationshipPayload]
+    manyToManyRelationships: list[dict] = Field(default_factory=list)
 
 
 class ProfileRelationshipsRequest(BaseModel):
@@ -140,6 +141,7 @@ class ProfileRelationshipsResponse(BaseModel):
     status: Literal["relationships_inferred"]
     tableCount: int
     relationships: list[RelationshipPayload]
+    manyToManyRelationships: list[dict] = Field(default_factory=list)
 
 
 def _remove_truly_empty_csv_records(csv_content: str) -> str:
@@ -264,6 +266,7 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
     # Use sampled candidate statistics, but validate key containment against
     # every source row so independent samples cannot create false negatives.
     relationships = infer_relationships(loaded_tables, result.tables)
+    many_to_many_relationships = infer_many_to_many_relationships(loaded_tables, relationships)
     related_at = perf_counter()
     logger.info(
         "profile computation complete mode=%s tables=%d findings=%d relationships=%d load_ms=%.1f profile_ms=%.1f adapter_ms=%.1f relationships_ms=%.1f total_ms=%.1f",
@@ -343,6 +346,7 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
             )
             for r in relationships
         ],
+        manyToManyRelationships=many_to_many_relationships,
     )
 
 
@@ -364,6 +368,7 @@ def post_profile_relationships(payload: ProfileRelationshipsRequest) -> ProfileR
     }
     result = DataProfiler().profile(profiled_tables)
     relationships = infer_relationships(source_tables, result.tables)
+    many_to_many_relationships = infer_many_to_many_relationships(source_tables, relationships)
     elapsed_ms = (perf_counter() - started) * 1000
     logger.info(
         "relationship rebuild complete tables=%d source_rows=%d profiled_rows=%d relationships=%d elapsed_ms=%.1f",
@@ -403,4 +408,5 @@ def post_profile_relationships(payload: ProfileRelationshipsRequest) -> ProfileR
             )
             for r in relationships
         ],
+        manyToManyRelationships=many_to_many_relationships,
     )
