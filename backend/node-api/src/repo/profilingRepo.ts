@@ -228,9 +228,7 @@ export async function persistProfilingOutcome(
         childColumnId,
         confidence: rel.confidence,
         confidenceBand: rel.confidence_band,
-        status: reviewedStatusByKey.get(
-          [parentTableId, parentColumnId, childTableId, childColumnId].join("\u0000")
-        ) ?? rel.status,
+        status: rel.status,
         valueOverlap: rel.value_overlap,
         orphanCount: rel.orphan_count,
         orphanPercentage: rel.orphan_percentage,
@@ -331,7 +329,9 @@ export async function replaceVersionRelationships(
         childColumnId,
         confidence: rel.confidence,
         confidenceBand: rel.confidence_band,
-        status: rel.status,
+        status: reviewedStatusByKey.get(
+          [parentTableId, parentColumnId, childTableId, childColumnId].join("\u0000")
+        ) ?? rel.status,
         valueOverlap: rel.value_overlap,
         orphanCount: rel.orphan_count,
         orphanPercentage: rel.orphan_percentage,
