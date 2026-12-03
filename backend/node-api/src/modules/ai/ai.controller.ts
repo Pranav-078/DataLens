@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "../../db/prisma.js";
 import { config } from "../../config.js";
 import { embedText, extractPdfText, generateText, generateTextStream } from "./gemini.js";
-import { applyRerankOrder, reciprocalRankFusion, splitTextIntoChunks, type RankedChunk } from "./rag.js";
+import { applyRerankOrder, CitationMarkerSanitizer, reciprocalRankFusion, sanitizeCitationMarkers, splitTextIntoChunks, type RankedChunk } from "./rag.js";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 export const documentUploadMiddleware = upload.single("file");
@@ -69,28 +69,47 @@ export async function uploadKnowledgeDocument(req: Request, res: Response) {
 
   try {
     const chunks = splitTextIntoChunks(content);
+    // Complete external embedding calls before opening the DB transaction.
+    // A provider failure cannot leave a partially indexed document.
+    const embeddedChunks: Array<{ chunk: typeof chunks[number]; vectorLiteral: string }> = [];
     for (const chunk of chunks) {
       const vector = await embedText(chunk.content);
-      const vectorLiteral = "[" + vector.join(",") + "]";
-      await prisma.$executeRawUnsafe(
-        "INSERT INTO document_chunks (id, document_id, chunk_index, content, token_count, page_number, section_heading, embedding) " +
-        "VALUES (gen_random_uuid()::text, $1::text, $2, $3, $4, $5, $6, $7::vector)",
-        document.id,
-        chunk.chunkIndex,
-        chunk.content,
-        Math.ceil(chunk.content.length / 4),
-        chunk.pageNumber,
-        chunk.sectionHeading,
-        vectorLiteral
-      );
+      embeddedChunks.push({ chunk, vectorLiteral: "[" + vector.join(",") + "]" });
     }
-    await prisma.document.update({ where: { id: document.id }, data: { status: "ready", chunkCount: chunks.length } });
+
+    // Persist every vector and mark the document ready atomically.
+    await prisma.$transaction(async tx => {
+      for (const item of embeddedChunks) {
+        await tx.$executeRawUnsafe(
+          "INSERT INTO document_chunks (id, document_id, chunk_index, content, token_count, page_number, section_heading, embedding) " +
+          "VALUES (gen_random_uuid()::text, $1::text, $2, $3, $4, $5, $6, $7::vector)",
+          document.id,
+          item.chunk.chunkIndex,
+          item.chunk.content,
+          Math.ceil(item.chunk.content.length / 4),
+          item.chunk.pageNumber,
+          item.chunk.sectionHeading,
+          item.vectorLiteral
+        );
+      }
+      await tx.document.update({ where: { id: document.id }, data: { status: "ready", chunkCount: chunks.length } });
+    });
     res.status(201).json({ documentId: document.id, filename: document.filename, chunkCount: chunks.length, status: "ready" });
   } catch (error) {
-    await prisma.document.update({
-      where: { id: document.id },
-      data: { status: "failed", errorMessage: error instanceof Error ? error.message : "Embedding failed" },
-    });
+    // Remove any partial rows left by a future indexing implementation and
+    // preserve the original processing error if failure bookkeeping also fails.
+    try {
+      await prisma.documentChunk.deleteMany({ where: { documentId: document.id } });
+      await prisma.document.update({
+        where: { id: document.id },
+        data: { status: "failed", errorMessage: error instanceof Error ? error.message : "Document indexing failed" },
+      });
+    } catch (persistenceError) {
+      console.error("[AI] Failed to finalize document indexing failure.", {
+        documentId: document.id,
+        persistenceError,
+      });
+    }
     throw error;
   }
 }
@@ -362,7 +381,8 @@ export async function postAiChat(req: Request, res: Response) {
     : await prisma.chatSession.create({ data: { projectId, title: question.slice(0, 80) } });
   if (!session) { res.status(404).json({ error: { code: "CHAT_SESSION_NOT_FOUND", message: "Chat session was not found in this project." } }); return; }
   const prepared = await prepareAssistantTurn(projectId, session.id, question, versionId);
-  const answer = await generateText(prepared.answerPrompt);
+  const rawAnswer = await generateText(prepared.answerPrompt);
+  const answer = sanitizeCitationMarkers(rawAnswer, prepared.sources.length);
   const userMessage = await prisma.chatMessage.create({
     data: {
       sessionId: session.id,
@@ -575,11 +595,16 @@ export async function postAiChatStream(req: Request, res: Response) {
   });
 
   let answer = "";
+  const citationSanitizer = new CitationMarkerSanitizer(prepared.sources.length);
   try {
     for await (const chunk of generateTextStream(prepared.answerPrompt)) {
-      answer += chunk;
-      sendEvent({ type: "delta", text: chunk });
+      const safeChunk = citationSanitizer.push(chunk);
+      answer += safeChunk;
+      if (safeChunk) sendEvent({ type: "delta", text: safeChunk });
     }
+    const safeTail = citationSanitizer.finish();
+    answer += safeTail;
+    if (safeTail) sendEvent({ type: "delta", text: safeTail });
     const assistantMessage = await prisma.chatMessage.create({
       data: {
         sessionId: session.id, role: "assistant", content: answer,
