@@ -403,7 +403,9 @@ def _source_column_data(
         empty_string_count=empty_string_count,
         whitespace_only_count=whitespace_only_count,
     )
-    return source_counts, profile
+    has_outer_whitespace = bool((source_values.ne(normalized_values) & non_missing_mask).any())
+    has_case_variation = bool((normalized_values.ne(folded_values) & non_missing_mask).any())
+    return source_counts, profile, has_outer_whitespace, has_case_variation
 
 
 def _source_column_profile(
@@ -630,7 +632,7 @@ def analyze_primary_key_candidates(
             sampled_profile = table_profiles_for_columns.get(column_name)
             if sampled_profile is None:
                 continue
-            value_counts, source_profile = _source_column_data(
+            value_counts, source_profile, _, _ = _source_column_data(
                 sampled_profile, frame[column_name]
             )
             duplicate_key_values = sum(1 for count in value_counts.values() if count > 1)
@@ -771,12 +773,12 @@ def infer_relationships(
     # containment is intentionally evaluated against complete CSV columns.
     # Parent-key eligibility must use that same complete source or a rare
     # duplicate/null can be missed by the sample and create a false parent.
-    source_data_cache: dict[tuple[str, str], tuple[Counter[str], ColumnProfile]] = {}
+    source_data_cache: dict[tuple[str, str], tuple[Counter[str], ColumnProfile, bool, bool]] = {}
 
     def source_data_for(
         table_name: str,
         column_name: str,
-    ) -> tuple[Counter[str], ColumnProfile]:
+    ) -> tuple[Counter[str], ColumnProfile, bool, bool]:
         key = (table_name, column_name)
         if key not in source_data_cache:
             source_data_cache[key] = _source_column_data(
@@ -790,6 +792,10 @@ def infer_relationships(
 
     def source_profile_for(table_name: str, column_name: str) -> ColumnProfile:
         return source_data_for(table_name, column_name)[1]
+
+    def normalization_flags_for(table_name: str, column_name: str) -> tuple[bool, bool]:
+        source_data = source_data_for(table_name, column_name)
+        return source_data[2], source_data[3]
 
     normalized_parent_cache: dict[tuple[str, str, str], AbstractSet[str]] = {}
     normalized_child_cache: dict[tuple[str, str, str], tuple[int, int]] = {}
@@ -875,6 +881,14 @@ def infer_relationships(
                         child_counts,
                         normalized_parent_cache,
                         normalized_child_cache,
+                        allow_trim_normalization=(
+                            normalization_flags_for(parent_table, parent_column)[0]
+                            or normalization_flags_for(child_table, child_column)[0]
+                        ),
+                        allow_casefold_normalization=(
+                            normalization_flags_for(parent_table, parent_column)[1]
+                            or normalization_flags_for(child_table, child_column)[1]
+                        ),
                     )
                 except Exception:
                     candidate_pair_errors += 1
@@ -974,6 +988,8 @@ def _evaluate_pair(
     child_counts: Counter[str],
     normalized_parent_cache: dict[tuple[str, str, str], AbstractSet[str]] | None = None,
     normalized_child_cache: dict[tuple[str, str, str], tuple[int, int]] | None = None,
+    allow_trim_normalization: bool = True,
+    allow_casefold_normalization: bool = True,
 ) -> Optional[RelationshipCandidate]:
     name_sim = name_similarity(parent_table, parent_column, child_table, child_column)
     type_score = type_exactness(parent_profile.inferred_type, child_profile.inferred_type)
@@ -1005,8 +1021,13 @@ def _evaluate_pair(
     best: tuple[float, float, str, _ContainmentResult] | None = None
     normalization_methods = ["exact_string"]
     if raw_containment.containment < 1.0 and not is_small_lookup_candidate:
-        normalization_methods.append("trim_whitespace")
-        if parent_profile.inferred_type == "string" and child_profile.inferred_type == "string":
+        if allow_trim_normalization:
+            normalization_methods.append("trim_whitespace")
+        if (
+            allow_casefold_normalization
+            and parent_profile.inferred_type == "string"
+            and child_profile.inferred_type == "string"
+        ):
             normalization_methods.append("trim_whitespace_casefold")
 
     for method in normalization_methods:
