@@ -401,6 +401,61 @@ describe("persistProfilingOutcome — relationship persistence (Slice C)", () =>
     });
   });
 
+  it("persists ordered parent and child column IDs for a composite foreign key", async () => {
+    const { db, versionId, jobId, tableIdByName } = await setupTwoTables();
+    const compositeProfiles = [
+      {
+        tableName: "customers",
+        rowCount: 30,
+        columnCount: 2,
+        columns: [
+          { columnName: "id", inferredType: "string", nullCount: 0, nullPercentage: 0, distinctCount: 6, uniquenessRatio: 0.2 },
+          { columnName: "tenant_id", inferredType: "string", nullCount: 0, nullPercentage: 0, distinctCount: 5, uniquenessRatio: 0.17 },
+        ],
+      },
+      {
+        tableName: "orders",
+        rowCount: 40,
+        columnCount: 2,
+        columns: [
+          { columnName: "customer_id", inferredType: "string", nullCount: 0, nullPercentage: 0, distinctCount: 6, uniquenessRatio: 0.15 },
+          { columnName: "tenant_id", inferredType: "string", nullCount: 0, nullPercentage: 0, distinctCount: 5, uniquenessRatio: 0.125 },
+        ],
+      },
+    ];
+    await persistProfilingOutcome(db, {
+      versionId,
+      jobId,
+      tableIdByName,
+      tableProfiles: compositeProfiles,
+      aggregatedIssues: [],
+      relationships: [makeRelationship({
+        parent_columns: ["id", "tenant_id"],
+        child_columns: ["customer_id", "tenant_id"],
+        evidence: {
+          relationship_type: "composite_foreign_key",
+          parent_columns: ["id", "tenant_id"],
+          child_columns: ["customer_id", "tenant_id"],
+        },
+      })],
+    });
+
+    const relationship = db._fake.relationships[0]!;
+    const expectedParentIds = [...db._fake.columns.values()]
+      .filter((column) => column.tableId === tableIdByName["customers"])
+      .sort((a, b) => Number(a.ordinalPosition) - Number(b.ordinalPosition))
+      .map((column) => column.id);
+    const expectedChildIds = [...db._fake.columns.values()]
+      .filter((column) => column.tableId === tableIdByName["orders"])
+      .sort((a, b) => Number(a.ordinalPosition) - Number(b.ordinalPosition))
+      .map((column) => column.id);
+
+    expect(relationship.parentColumnIds).toEqual(expectedParentIds);
+    expect(relationship.childColumnIds).toEqual(expectedChildIds);
+    expect(relationship.parentColumnId).toBe(expectedParentIds[0]);
+    expect(relationship.childColumnId).toBe(expectedChildIds[0]);
+  });
+
   it("scopes the persisted relationship to the correct versionId", async () => {
     const { db, versionId, jobId, tableIdByName } = await setupTwoTables();
     await persistProfilingOutcome(db, {
