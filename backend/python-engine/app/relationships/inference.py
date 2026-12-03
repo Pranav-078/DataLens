@@ -94,6 +94,7 @@ PARENT_CANDIDATE_TYPES = frozenset({"integer", "string"})
 MAX_CHILD_NULL_PCT = 60.0
 MIN_CONTAINMENT = 0.50
 MIN_BRIDGE_PAIR_COVERAGE = 0.90
+MIN_BRIDGE_CONTAINMENT = 0.90
 MIN_BRIDGE_PAIR_ROWS = 20
 
 # Stage 4 — confidence weights. These four MUST sum to 1.0; see
@@ -406,6 +407,8 @@ def infer_many_to_many_relationships(
             2,
         ):
             if left.parent_table == right.parent_table:
+                continue
+            if left.value_overlap < MIN_BRIDGE_CONTAINMENT or right.value_overlap < MIN_BRIDGE_CONTAINMENT:
                 continue
             if left.child_column == right.child_column:
                 continue
