@@ -22,6 +22,7 @@
 - [x] Updated the inference module docstring to describe its actual observable error-handling behavior.
 - [x] Added Windows PowerShell setup, frontend, API and Python test commands to the README. These are documented instructions, not a claim of execution on a clean Windows host.
 - [x] Updated the audit to reflect the current implementation and actual CI evidence.
+- [x] Fixed profiler timeout coverage so the abort timer remains active through response-body JSON parsing; added a regression test for a server that flushes headers and stalls the body.
 
 ## CI evidence
 
@@ -33,7 +34,7 @@ Successful jobs:
 - React production build
 - Production Compose validation, image builds and smoke tests
 
-The Python dependency-lock refresh job was **skipped**, as expected for the pull-request event. This successful run predates the latest follow-up commits below, so the newest code and documentation changes still require a fresh CI run.
+The Python dependency-lock refresh job was **skipped**, as expected for the pull-request event. This successful run predates the latest follow-up commits below, so the newest code and documentation changes—including the timeout fix—still require a fresh CI run. No workflow run or status check is currently visible for the latest branch head.
 
 ## Latest follow-up commits
 
@@ -42,6 +43,8 @@ The Python dependency-lock refresh job was **skipped**, as expected for the pull
 - `3a6a0cbbd1ee745417c5e208a20d51336e80a23a` — corrected mixed integer/string identifier regression test.
 - `02e69923e26335329fd1d08845659465dbf9306a` — Windows PowerShell setup documentation.
 - `13b948ba8be39c5d21c28f2755e9681fd21e596a` — audit evidence and implementation status update.
+- `97ea32704c2162b809059a91a7ccadde5e9c7583` — keep profiler timeout active through response-body parsing.
+- `01e07dbfca463bb0586ff3c5ce5d606827b1758a` — stalled response-body timeout regression test.
 
 ## Accuracy and design limitations — still open
 
