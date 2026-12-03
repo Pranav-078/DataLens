@@ -113,3 +113,21 @@ export const getAuthSession = () => api.get("/auth/session");
 export const registerUser = credentials => api.post("/auth/register", credentials);
 export const loginUser = credentials => api.post("/auth/login", credentials);
 export const logoutUser = () => api.post("/auth/logout");
+
+/** Analyze a ZIP archive of images without persisting the upload. */
+export const analyzeImageArchive = file => {
+  const body = new FormData();
+  body.append("archive", file);
+  return api.post("/images/analyze", body, { timeout: 300000 });
+};
+
+/** Request a new ZIP with only user-selected exact duplicate copies removed. */
+export const downloadCleanedImageArchive = (file, removePaths) => {
+  const body = new FormData();
+  body.append("archive", file);
+  body.append("removePaths", JSON.stringify(removePaths));
+  return api.post("/images/clean", body, {
+    timeout: 300000,
+    responseType: "blob",
+  });
+};
