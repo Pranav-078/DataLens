@@ -269,11 +269,12 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
     many_to_many_relationships = infer_many_to_many_relationships(loaded_tables, relationships)
     related_at = perf_counter()
     logger.info(
-        "profile computation complete mode=%s tables=%d findings=%d relationships=%d load_ms=%.1f profile_ms=%.1f adapter_ms=%.1f relationships_ms=%.1f total_ms=%.1f",
+        "profile computation complete mode=%s tables=%d findings=%d relationships=%d many_to_many=%d load_ms=%.1f profile_ms=%.1f adapter_ms=%.1f relationships_ms=%.1f total_ms=%.1f",
         payload.profileMode,
         len(tables),
         finding_count,
         len(relationships),
+        len(many_to_many_relationships),
         (loaded_at - started) * 1000,
         (profiled_at - loaded_at) * 1000,
         (adapted_at - profiled_at) * 1000,
