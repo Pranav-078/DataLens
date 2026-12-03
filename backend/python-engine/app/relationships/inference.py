@@ -526,6 +526,123 @@ def infer_many_to_many_relationships(
     return sorted(groups, key=lambda group: group["id"])
 
 
+def analyze_primary_key_candidates(
+    tables: dict[str, pd.DataFrame],
+    table_profiles: list[DatasetProfile],
+) -> list[dict[str, Any]]:
+    """Return exact full-source key diagnostics for every table column.
+
+    A strict primary-key candidate must be supported by the profiler's
+    identifier types, have at least MIN_PARENT_DISTINCT_VALUES distinct
+    non-missing values, be unique and contain no null/empty/whitespace values.
+    A unique key with up to the relationship engine's 10% missing threshold is
+    reported separately as a reference-key candidate, never as a primary key.
+    """
+    profiles_by_table = _column_profiles_by_table(table_profiles)
+    candidates: list[dict[str, Any]] = []
+
+    for table_name, frame in tables.items():
+        table_profiles_for_columns = profiles_by_table.get(table_name, {})
+        row_count = len(frame)
+        for column_name in frame.columns:
+            sampled_profile = table_profiles_for_columns.get(column_name)
+            if sampled_profile is None:
+                continue
+            source_profile = _source_column_profile(
+                frame[column_name], sampled_profile, row_count
+            )
+            value_counts = _count_non_missing_values(frame[column_name])
+            duplicate_key_values = sum(1 for count in value_counts.values() if count > 1)
+            duplicate_rows = sum(max(0, count - 1) for count in value_counts.values())
+            missing_count = (
+                source_profile.null_count
+                + source_profile.empty_string_count
+                + source_profile.whitespace_only_count
+            )
+            missing_percentage = _missing_percentage(source_profile)
+            non_missing_count = source_profile.non_null_count
+            uniqueness_ratio = (
+                source_profile.unique_count / non_missing_count
+                if non_missing_count else 0.0
+            )
+            supported_type = source_profile.inferred_type in PARENT_CANDIDATE_TYPES
+            enough_distinct_values = source_profile.unique_count >= MIN_PARENT_DISTINCT_VALUES
+            is_unique = non_missing_count > 0 and source_profile.unique_count == non_missing_count
+            no_missing_values = missing_count == 0
+            eligible_reference_key = (
+                supported_type
+                and enough_distinct_values
+                and is_unique
+                and missing_percentage <= MAX_PARENT_NULL_PCT
+            )
+            is_primary_key_candidate = eligible_reference_key and no_missing_values
+
+            rejection_reasons: list[str] = []
+            if not supported_type:
+                rejection_reasons.append("unsupported_identifier_data_type")
+            if non_missing_count == 0:
+                rejection_reasons.append("no_non_missing_values")
+            if not enough_distinct_values:
+                rejection_reasons.append("fewer_than_minimum_20_distinct_values")
+            if duplicate_key_values:
+                rejection_reasons.append("duplicate_non_null_key_values")
+            if missing_percentage > MAX_PARENT_NULL_PCT:
+                rejection_reasons.append("missing_key_rate_exceeds_10_percent")
+            elif missing_count and eligible_reference_key:
+                rejection_reasons.append("nullable_unique_reference_key_not_a_strict_primary_key")
+
+            evidence_sufficiency = min(
+                1.0, source_profile.unique_count / MIN_PARENT_DISTINCT_VALUES
+            )
+            type_score = 1.0 if supported_type else 0.0
+            confidence = round(
+                0.50 * uniqueness_ratio
+                + 0.25 * max(0.0, 1.0 - missing_percentage / 100.0)
+                + 0.15 * type_score
+                + 0.10 * evidence_sufficiency,
+                6,
+            )
+            status = (
+                "primary_key_candidate" if is_primary_key_candidate
+                else "reference_key_candidate" if eligible_reference_key
+                else "insufficient_evidence" if not enough_distinct_values or non_missing_count == 0
+                else "rejected"
+            )
+            candidates.append({
+                "table_name": table_name,
+                "column_name": str(column_name),
+                "candidate_status": status,
+                "is_primary_key_candidate": is_primary_key_candidate,
+                "is_reference_key_candidate": eligible_reference_key,
+                "confidence": confidence,
+                "confidence_semantics": "heuristic_score_not_probability",
+                "inferred_type": source_profile.inferred_type,
+                "row_count": row_count,
+                "non_missing_count": non_missing_count,
+                "distinct_count": source_profile.unique_count,
+                "uniqueness_ratio": round(uniqueness_ratio, 6),
+                "null_count": source_profile.null_count,
+                "empty_string_count": source_profile.empty_string_count,
+                "whitespace_only_count": source_profile.whitespace_only_count,
+                "missing_count": missing_count,
+                "missing_percentage": round(missing_percentage, 6),
+                "duplicate_key_values_count": duplicate_key_values,
+                "duplicate_rows_count": duplicate_rows,
+                "rejection_reasons": rejection_reasons,
+                "statistics_source": "full_source",
+            })
+
+    return sorted(
+        candidates,
+        key=lambda item: (
+            item["candidate_status"] not in {"primary_key_candidate", "reference_key_candidate"},
+            -item["confidence"],
+            item["table_name"],
+            item["column_name"],
+        ),
+    )
+
+
 def infer_relationships(
     tables: dict[str, "pd.DataFrame"],
     table_profiles: list[DatasetProfile],
