@@ -303,13 +303,13 @@ export async function replaceVersionRelationships(
     const previousRelationships = await tx.inferredRelationship.findMany({
       where: { versionId: params.versionId },
     });
-    const reviewedStatusByKey = new Map(
+    const reviewedStatusByKey = new Map<string, string>(
       previousRelationships
         .filter((rel) => rel.status === "confirmed" || rel.status === "rejected")
         .map((rel) => [
           [rel.parentTableId, rel.parentColumnId, rel.childTableId, rel.childColumnId].join("\u0000"),
           rel.status,
-        ])
+        ] as const)
     );
 
     await tx.inferredRelationship.deleteMany({ where: { versionId: params.versionId } });
