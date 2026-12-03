@@ -191,6 +191,8 @@ describe("persistProfilingOutcome", () => {
         duplicate_rows_count: 0,
         rejection_reasons: [],
         statistics_source: "full_source",
+        type_inference_source: "full_source",
+        profile_mode: "full",
       }],
     });
 
