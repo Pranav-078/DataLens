@@ -20,6 +20,15 @@ async function geminiRequest(path: string, body: unknown): Promise<any> {
   return payload;
 }
 
+export function validateEmbeddingVector(values: unknown): number[] {
+  if (!Array.isArray(values) || values.length !== 1536 || !values.every(
+    (value: unknown) => typeof value === "number" && Number.isFinite(value)
+  )) {
+    throw new Error("Gemini returned an invalid embedding vector.");
+  }
+  return values as number[];
+}
+
 export async function embedText(text: string, taskType: "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY" = "RETRIEVAL_DOCUMENT"): Promise<number[]> {
   const result = await geminiRequest(`models/${EMBEDDING_MODEL}:embedContent`, {
     model: `models/${EMBEDDING_MODEL}`,
@@ -27,11 +36,7 @@ export async function embedText(text: string, taskType: "RETRIEVAL_DOCUMENT" | "
     taskType,
     outputDimensionality: 1536,
   });
-  const values = result?.embedding?.values;
-  if (!Array.isArray(values) || values.length !== 1536 || !values.every((v: unknown) => typeof v === "number" && Number.isFinite(v))) {
-    throw new Error("Gemini returned an invalid embedding vector.");
-  }
-  return values as number[];
+  return validateEmbeddingVector(result?.embedding?.values);
 }
 
 export async function generateText(prompt: string): Promise<string> {
