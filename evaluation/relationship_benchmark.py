@@ -30,7 +30,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 PYTHON_ENGINE_ROOT = REPOSITORY_ROOT / "backend" / "python-engine"
 sys.path.insert(0, str(PYTHON_ENGINE_ROOT))
 
-from app.relationships.inference import infer_relationships  # noqa: E402
+from app.relationships.inference import infer_many_to_many_relationships, infer_relationships  # noqa: E402
 from datasage_profiler.engine import DataProfiler  # noqa: E402
 
 
