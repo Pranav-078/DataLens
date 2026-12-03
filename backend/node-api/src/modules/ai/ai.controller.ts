@@ -45,13 +45,33 @@ export async function uploadKnowledgeDocument(req: Request, res: Response) {
     return;
   }
   let content: string;
-  try {
-    content = isPdf
-      ? await extractPdfText(file.buffer)
-      : new TextDecoder("utf-8", { fatal: true }).decode(file.buffer);
-  } catch {
-    res.status(400).json({ error: { code: "INVALID_DOCUMENT_CONTENT", message: "The text document must contain valid UTF-8 text." } });
-    return;
+  if (isPdf) {
+    try {
+      content = await extractPdfText(file.buffer);
+    } catch (error) {
+      const providerConfigured = Boolean(config.GEMINI_API_KEY);
+      console.error("[AI] PDF text extraction failed.", {
+        projectId,
+        filename: safeFilename,
+        error,
+      });
+      res.status(providerConfigured ? 502 : 503).json({
+        error: {
+          code: providerConfigured ? "PDF_EXTRACTION_FAILED" : "AI_PROVIDER_NOT_CONFIGURED",
+          message: providerConfigured
+            ? "DataLens could not extract readable text from this PDF right now. Try a text-based PDF or upload TXT/Markdown."
+            : "PDF extraction requires Gemini. Configure GEMINI_API_KEY or upload a TXT/Markdown document.",
+        },
+      });
+      return;
+    }
+  } else {
+    try {
+      content = new TextDecoder("utf-8", { fatal: true }).decode(file.buffer);
+    } catch {
+      res.status(400).json({ error: { code: "INVALID_DOCUMENT_CONTENT", message: "The text document must contain valid UTF-8 text." } });
+      return;
+    }
   }
   if (!content.trim()) {
     res.status(400).json({ error: { code: "EMPTY_DOCUMENT", message: "The document contains no readable text." } });
