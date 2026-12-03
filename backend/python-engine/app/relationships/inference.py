@@ -689,9 +689,23 @@ def infer_relationships(
     for key, candidate in best_by_child.items():
         extra_parents = runners_up.get(key, [])
         if extra_parents:
-            candidate.evidence["other_candidate_parents"] = sorted(
+            ordered_alternatives = sorted(
                 extra_parents, key=lambda p: (-p["confidence"], p["parent_table"], p["parent_column"])
             )
+            candidate.evidence["other_candidate_parents"] = ordered_alternatives
+            confidence_margin = round(
+                candidate.confidence - ordered_alternatives[0]["confidence"], 6
+            )
+            candidate.evidence["confidence_margin_to_next_candidate"] = confidence_margin
+            candidate.evidence["ambiguous_parent_candidates"] = confidence_margin < 0.05
+            if confidence_margin < 0.05:
+                candidate.evidence["verification_level"] = "ambiguous_inferred"
+                candidate.evidence.setdefault("uncertainty_reasons", []).append(
+                    "multiple_parent_candidates_have_similar_confidence"
+                )
+        else:
+            candidate.evidence["confidence_margin_to_next_candidate"] = None
+            candidate.evidence["ambiguous_parent_candidates"] = False
         results.append(candidate)
 
     # Deterministic output order, independent of dict iteration order.
