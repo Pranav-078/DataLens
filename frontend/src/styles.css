@@ -818,3 +818,11 @@ html[data-theme="dark"] .version-history-select-wrap select:disabled{background:
 html[data-theme="dark"] .selected-head,
 html[data-theme="dark"] .rel-inspector-arrow,
 html[data-theme="dark"] .rel-map-legend{color:#9aada4}
+
+.issue-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #edf0ee;margin-top:12px;padding-top:14px;color:#8b9992;font-size:9px}
+.issue-pagination>div{display:flex;gap:7px}
+.issue-pagination .secondary-button{padding:7px 10px;font-size:9px}
+@media(max-width:520px){.issue-pagination{align-items:flex-start;flex-direction:column}.issue-pagination>div{width:100%}.issue-pagination .secondary-button{flex:1}}
+html[data-theme="dark"] .issue-pagination{border-top-color:#2c4037;color:#9aada4}
+html[data-theme="dark"] .issue-pagination .secondary-button{background:#1b2b25;border-color:#354a3f;color:#c4d6ca}
+html[data-theme="dark"] .issue-pagination .secondary-button:hover:not(:disabled){background:#273d30;border-color:#58734f}
