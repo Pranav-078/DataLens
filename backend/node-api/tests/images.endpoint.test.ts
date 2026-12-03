@@ -63,7 +63,13 @@ describe("image archive routes", () => {
     const response = await request(app)
       .post("/images/clean")
       .field("removePaths", JSON.stringify(["b.png"]))
-      .attach("archive", validZipHeader, "images.zip");
+      .attach("archive", validZipHeader, "images.zip")
+      .buffer(true)
+      .parse((stream, callback) => {
+        const chunks: Buffer[] = [];
+        stream.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+        stream.on("end", () => callback(null, Buffer.concat(chunks)));
+      });
 
     expect(response.status).toBe(200);
     expect(response.headers["content-type"]).toContain("application/zip");
