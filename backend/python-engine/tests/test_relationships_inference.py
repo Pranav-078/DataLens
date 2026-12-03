@@ -405,6 +405,66 @@ class TestVectorizedValueCounts:
         assert counts == {"001": 1, "1": 2, " A ": 1}
 
 
+class TestPrimaryKeyCandidateDiagnostics:
+    def test_reports_strict_primary_key_candidates_with_exact_counts(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        tables = {
+            "customers": pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]}),
+        }
+        profiles = profile(tables)
+        candidates = analyze_primary_key_candidates(tables, profiles.tables)
+        candidate = next(item for item in candidates if item["column_name"] == "customer_id")
+
+        assert candidate["candidate_status"] == "primary_key_candidate"
+        assert candidate["is_primary_key_candidate"] is True
+        assert candidate["is_reference_key_candidate"] is True
+        assert candidate["confidence"] == 1.0
+        assert candidate["distinct_count"] == 30
+        assert candidate["duplicate_rows_count"] == 0
+        assert candidate["missing_count"] == 0
+        assert candidate["rejection_reasons"] == []
+
+    def test_reports_duplicate_parent_keys_as_rejected_with_duplicate_counts(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        values = [f"C{i:03d}" for i in range(30)] + ["C000"]
+        tables = {"customers": pd.DataFrame({"customer_id": values})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
+
+        assert candidate["candidate_status"] == "rejected"
+        assert candidate["is_primary_key_candidate"] is False
+        assert candidate["duplicate_key_values_count"] == 1
+        assert candidate["duplicate_rows_count"] == 1
+        assert "duplicate_non_null_key_values" in candidate["rejection_reasons"]
+
+    def test_unique_but_nullable_key_is_not_misreported_as_a_primary_key(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        values = [f"C{i:03d}" for i in range(30)] + [""]
+        tables = {"customers": pd.DataFrame({"customer_id": values})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
+
+        assert candidate["candidate_status"] == "reference_key_candidate"
+        assert candidate["is_primary_key_candidate"] is False
+        assert candidate["is_reference_key_candidate"] is True
+        assert candidate["empty_string_count"] == 1
+        assert "nullable_unique_reference_key_not_a_strict_primary_key" in candidate["rejection_reasons"]
+
+    def test_small_unique_tables_are_reported_as_insufficient_evidence(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        tables = {"lookup": pd.DataFrame({"code": [f"K{i}" for i in range(10)]})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
+
+        assert candidate["candidate_status"] == "insufficient_evidence"
+        assert candidate["is_primary_key_candidate"] is False
+        assert "fewer_than_minimum_20_distinct_values" in candidate["rejection_reasons"]
+
+
 class TestAmbiguousParentCandidates:
     def test_equal_parent_candidates_are_flagged_instead_of_appearing_verified(self):
         values = [f"ID{i:03d}" for i in range(30)]
