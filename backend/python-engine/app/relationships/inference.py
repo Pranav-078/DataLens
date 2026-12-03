@@ -16,31 +16,33 @@ operations, which is what "deterministic" means in this design: the same
 input tables always produce byte-identical output.
 
 ────────────────────────────────────────────────────────────────────────
-ALGORITHM (Phase 2 design, reusing the exact weights specified in the
-approved architecture review — see docs/phase2.md for the full writeup)
+ALGORITHM (deterministic relationship inference; confidence weights are
+locked by the regression tests below)
 ────────────────────────────────────────────────────────────────────────
 
 Stage 0 — parent candidates: a column qualifies as a PARENT (the "one"
-  side of a relationship) only if it looks like a real key:
-      uniqueness_ratio  >= MIN_PARENT_UNIQUENESS
+  side of a relationship) only if it is a genuinely unique, sufficiently
+  populated, low-null identifier:
+      uniqueness_ratio  >= MIN_PARENT_UNIQUENESS (currently exactly 1.0)
       null_percentage   <= MAX_PARENT_NULL_PCT
       distinct_count    >= MIN_PARENT_DISTINCT_COUNT
       inferred_type     in {"integer", "string"}   (never float/date/boolean)
 
-Stage 1 — hard gates per (parent, child) candidate pair, checked BEFORE any
-  expensive value-level work and before computing a confidence score at
-  all. A pair failing any of these is not scored, not returned, and never
-  becomes a "relationship" purely because two column names look similar:
+Stage 1 — hard gates per (parent, child) candidate pair:
       no self-relationships (parent_table != child_table)
       types must be compatible (see type_exactness)
-      child.distinct_count <= parent.distinct_count * MAX_CHILD_TO_PARENT_DISTINCT_RATIO
       child.null_percentage <= MAX_CHILD_NULL_PCT
       containment (see Stage 2) >= MIN_CONTAINMENT
+  There is deliberately NO child-to-parent cardinality-ratio gate: a child
+  with many distinct invalid values must remain eligible for orphan
+  reporting instead of being silently discarded.
 
-Stage 2 — containment: vectorized, set/hash-based, O(n) per column pair —
-  never a row-by-row or O(n^2) comparison. This is also where orphan
-  detection happens, as a direct byproduct of the same containment check
-  (the schema stores orphan stats ON the relationship row, not separately).
+Stage 2 — containment: cached hash-based membership over distinct child
+  values. Each source column's frequencies are computed once per request;
+  each pair then checks the child's distinct values against the parent
+  key set. Distinct-value containment drives relationship evidence and
+  confidence, while row-weighted orphan counts/percentages preserve the
+  actual number of affected records.
 
 Stage 3 — name similarity: normalized-token comparison, falling back to
   difflib.SequenceMatcher (Python stdlib — no new dependency) rather than
@@ -77,18 +79,17 @@ from datasage_profiler.utils import is_missing
 # Named thresholds — Phase 2 design constants. Deliberately NOT scattered
 # as magic numbers through the code below; every gate references one of
 # these. None of these are claimed to be universally "correct" — they are
-# this project's documented starting point (see docs/phase2.md), tunable
-# in one place if real-world data ever shows they need adjusting.
+# this project's documented starting point, tunable in one place if
+# labelled real-world data ever shows they need adjusting.
 # ──────────────────────────────────────────────────────────────────────
 
 # Stage 0 — what makes a column a plausible parent/primary key.
-MIN_PARENT_UNIQUENESS = 0.99
+MIN_PARENT_UNIQUENESS = 1.0
 MAX_PARENT_NULL_PCT = 0.10
 MIN_PARENT_DISTINCT_COUNT = 20
 PARENT_CANDIDATE_TYPES = frozenset({"integer", "string"})
 
 # Stage 1 — hard gates applied before any relationship can be scored.
-MAX_CHILD_TO_PARENT_DISTINCT_RATIO = 1.05
 MAX_CHILD_NULL_PCT = 60.0
 MIN_CONTAINMENT = 0.50
 
@@ -202,12 +203,44 @@ def _is_parent_candidate(profile: ColumnProfile) -> bool:
         return False
     uniqueness_ratio = profile.unique_count / profile.non_null_count
     # A candidate labelled as a unique parent key must be genuinely unique;
-    # a 99% threshold silently admits duplicate identifiers on large tables.
-    if uniqueness_ratio < 1.0:
+    # any duplicate identifier disqualifies a column as a valid parent key.
+    if uniqueness_ratio < MIN_PARENT_UNIQUENESS:
         return False
     if profile.unique_count < MIN_PARENT_DISTINCT_COUNT:
         return False
     return True
+
+
+def _table_name_variants(table_name: str) -> set[str]:
+    """Return normalized singular/plural forms used for FK-name hints."""
+    token = re.sub(r"[^a-z0-9]+", "_", table_name.lower()).strip("_")
+    variants = {token}
+    if token.endswith("ies") and len(token) > 3:
+        variants.add(token[:-3] + "y")
+    elif token.endswith("s") and len(token) > 1 and not token.endswith("ss"):
+        variants.add(token[:-1])
+    return variants
+
+
+def _looks_like_foreign_key_column(
+    table_name: str,
+    column_name: str,
+    all_table_names: set[str],
+) -> bool:
+    """Avoid promoting a unique FK column into a reversed parent key.
+
+    For example, tickets.customer_id may be unique in a particular export,
+    but its normalized name identifies customers as the referenced table.
+    It must not become a competing parent for customers.customer_id or
+    orders.customer_id merely because its observed values are unique.
+    """
+    column_token = _normalize_token(column_name)
+    if not column_token:
+        return False
+    for other_table in all_table_names - {table_name}:
+        if column_token in _table_name_variants(other_table):
+            return True
+    return False
 
 
 def _count_non_missing_values(series: pd.Series) -> Counter[str]:
@@ -366,11 +399,17 @@ def infer_relationships(
         return source_profiles_cache[key]
 
     parent_candidates: list[tuple[str, str, ColumnProfile]] = []
+    all_table_names = set(profiles_by_table)
     for table_name, columns in profiles_by_table.items():
         for column_name in columns:
             try:
                 source_profile = source_profile_for(table_name, column_name)
-                if _is_parent_candidate(source_profile):
+                if (
+                    _is_parent_candidate(source_profile)
+                    and not _looks_like_foreign_key_column(
+                        table_name, column_name, all_table_names
+                    )
+                ):
                     parent_candidates.append((table_name, column_name, source_profile))
             except Exception:
                 continue  # malformed profiles/columns are safely excluded
