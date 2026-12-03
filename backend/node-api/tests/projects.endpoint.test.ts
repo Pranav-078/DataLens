@@ -242,8 +242,8 @@ describe("GET /projects/:projectId/versions/:versionId/issues", () => {
     expect(filtered.body.issues).toHaveLength(1);
     expect(filtered.body.issues[0]?.issueType).toBe("invalid_email");
     expect(filtered.body.totalCount).toBe(1);
-    expect(filtered.body.totalCountAll).toBe(1);
-    expect(filtered.body.severityCounts).toMatchObject({ high: 1, medium: 0 });
+    expect(filtered.body.totalCountAll).toBe(2); // both severity levels match the search
+    expect(filtered.body.severityCounts).toMatchObject({ high: 1, medium: 1 });
   });
 
   it("rejects unsupported severity filters", async () => {
