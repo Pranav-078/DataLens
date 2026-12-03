@@ -827,14 +827,14 @@ class TestErrorObservability:
         tables = {"customers": customers, "orders": orders}
         profiles = profile(tables)
 
-        original = inference._count_non_missing_values
+        original = inference._source_column_data
 
-        def fail_one_column(series):
+        def fail_one_column(sampled_profile, series, source_counts=None):
             if series.name == "broken_id":
                 raise RuntimeError("synthetic column scan failure")
-            return original(series)
+            return original(sampled_profile, series, source_counts)
 
-        monkeypatch.setattr(inference, "_count_non_missing_values", fail_one_column)
+        monkeypatch.setattr(inference, "_source_column_data", fail_one_column)
         with caplog.at_level(logging.ERROR, logger="datasage-profiler"):
             relationships = inference.infer_relationships(tables, profiles.tables)
 
