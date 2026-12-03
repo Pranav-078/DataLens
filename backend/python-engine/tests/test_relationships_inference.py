@@ -368,6 +368,12 @@ class TestIsParentCandidate:
         id_profile = next(c for c in result.tables[0].columns if c.name == "id")
         assert _is_parent_candidate(id_profile) is True
 
+    def test_rejects_parent_column_with_any_duplicate_non_null_key(self):
+        values = [f"C{i:04d}" for i in range(2_000)] + ["C0000"]
+        result = profile({"customers": pd.DataFrame({"id": values})})
+        id_profile = next(c for c in result.tables[0].columns if c.name == "id")
+        assert _is_parent_candidate(id_profile) is False
+
     def test_rejects_a_low_cardinality_column(self):
         df = pd.DataFrame({"status": ["active", "inactive"] * 15})
         result = profile({"t": df})
@@ -382,6 +388,38 @@ class TestComputeContainment:
         result = _compute_containment(parent, child)
         assert result.containment == 1.0
         assert result.orphan_count == 0
+
+    def test_distinct_containment_is_not_row_weighted_and_orphans_are_row_counted(self):
+        parent = pd.Series(["A", "B", "C"])
+        child = pd.Series(["A"] * 90 + ["X"] * 10)
+        result = _compute_containment(parent, child)
+        assert result.containment == pytest.approx(0.5)
+        assert result.matched_distinct_count == 1
+        assert result.orphan_distinct_count == 1
+        assert result.orphan_count == 10
+        assert result.orphan_percentage == pytest.approx(10.0)
+
+    def test_orphan_values_do_not_make_a_real_fk_candidate_disappear_at_parent_cardinality(self):
+        customers = make_customers(25)
+        valid_ids = list(customers["id"])[:16]
+        child_values = [value for value in valid_ids for _ in range(5)] + [f"BAD{i:02d}" for i in range(15)]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(len(child_values))],
+            "customer_id": child_values,
+        })
+        tables = {"customers": customers, "orders": orders}
+        result = profile(tables)
+        matches = [
+            rel for rel in infer_relationships(tables, result.tables)
+            if rel.child_table == "orders" and rel.child_column == "customer_id"
+        ]
+        assert len(matches) == 1
+        rel = matches[0]
+        assert rel.value_overlap == pytest.approx(16 / 31)
+        assert rel.orphan_count == 15
+        assert rel.evidence["unmatched_distinct_child_values"] == 15
+        assert rel.evidence["matched_child_values"] == 16
+        assert rel.evidence["parent_duplicate_key_count"] == 0
 
     def test_empty_child_after_filtering_missing_values_is_handled_safely(self):
         parent = pd.Series(["a", "b"])
