@@ -74,4 +74,9 @@ labels; accuracy claims cannot.
 - Many-to-many paths are reported only through two high-containment
   one-to-many edges sharing a bridge table, with sufficient complete rows,
   unique composite bridge pairs and bidirectional distinct mappings.
+- The default parent-key threshold is 20 distinct values. A small lookup
+  exception is limited to 3–19 distinct parent values, at least 20 non-missing
+  child rows, exact type compatibility, very high name similarity and 100%
+  exact containment. Such candidates are capped as weak and excluded from
+  referential-integrity scoring until a user confirms them.
 - Confidence remains a heuristic score, not a calibrated probability.
