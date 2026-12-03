@@ -150,6 +150,7 @@ The commands above document the expected Windows workflow; they have not been ex
 - Optional image ZIP analysis for exact duplicates, visually similar images, corrupted files, low resolution and blur heuristics. Users can select exact duplicate copies and download a cleaned ZIP without modifying the original archive.
 - Column statistics, data quality issues and quality scoring.
 - Dataset version history and structural schema-drift comparison.
+- Full-source primary-key and reference-key candidate diagnostics with duplicate, missing, uniqueness, sample-size and rejection evidence; nullable unique keys are not mislabeled as strict primary keys.
 - Cross-table relationship inference with exact matching first, collision-safe whitespace/case normalization when needed, leading-zero preservation, parent-key uniqueness checks, confidence margins and explicit uncertainty reasons.
 - Per-relationship evidence separating distinct orphan values, orphan rows, non-null child rows, null/empty/whitespace counts, matched rows and referential-integrity ratios.
 - Many-to-many detection through verified bridge tables, including composite bridge-key candidate evidence and bidirectional cardinality checks.
