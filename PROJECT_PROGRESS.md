@@ -8,7 +8,18 @@
 
 ## Current phase
 
-**Phase 2 — Relationship inference edge-case coverage and developer setup documentation**
+**Phases 2–11 — Cross-cutting implementation and verification; work remains in progress**
+
+## Latest execution update — 2026-12-04
+
+- GitHub Actions run **47195012409** exposed a real fixture mistake: the supposed string child column was inferred as integer because 28/30 values were numeric-looking. The fixture was revised to keep 19 numeric-looking values out of 30, preserve 19/30 exact matches, and retain distinct leading-zero semantics.
+- Run **47195207673** then exposed a test expectation mistake: the production contract intentionally caps orphan examples at five. The test now checks the deterministic five-example cap while separately checking the full orphan count (11).
+- Added a mixed-type test correction commit `55b8bcdf1b1c314c42f679dfd6bca569e77ffae4` and bounded-example assertion correction commit `aed75de09428076789839878e97b78afded865ea`.
+- Implemented partial-batch rollback in `backend/node-api/src/storage/writeUploadedFiles.ts`; a failed later write now triggers best-effort removal of paths attempted in that batch while preserving the original error. Added `backend/node-api/tests/writeUploadedFiles.test.ts`.
+- Compared the existing DataLens image-analysis implementation with `Pranav-078/DataLens_Image`. DataLens already contains the image ZIP analyzer, API, Node integration, and UI components, so avoid duplicating those features. Found and fixed the same response-body timeout gap in image analysis and cleaned-ZIP downloads: the timer now remains active through JSON/ZIP body consumption. Added stalled-body tests in `backend/node-api/tests/imageProfilerClient.test.ts`.
+- CI run **47195486954** reported 185 backend tests passed but failed the job due to two unhandled rejections in the new timeout tests: the rejection assertions were attached after advancing fake timers. Commit `753883dd1cece9581e8e4ef19989dfd61107de88` attaches rejection assertions before advancing timers.
+- CI run **47195605383** was still running when this checkpoint was written; a subsequent run for commit `753883dd1cece9581e8e4ef19989dfd61107de88` is expected. Do not treat either as passed until inspected.
+- Image analysis source review found that ZIP validation, SHA-256 exact grouping, pHash comparisons, image dimensions, blur heuristic, and safe cleaned-ZIP generation already exist in DataLens. These source observations are not yet a substitute for complete runtime/UX verification.
 
 ## Verified completed
 
@@ -34,7 +45,7 @@ Successful jobs:
 - React production build
 - Production Compose validation, image builds and smoke tests
 
-The Python dependency-lock refresh job was **skipped**, as expected for the pull-request event. This successful run predates the latest follow-up commits below, so the newest code and documentation changes—including the timeout fix—still require a fresh CI run. No workflow run or status check is currently visible for the latest branch head. A clean repository clone and full test run could not be performed in this environment because outbound DNS access to GitHub is unavailable; the connected GitHub source was still reviewed directly.
+The Python dependency-lock refresh job was **skipped**, as expected for the pull-request event. This successful run predates the latest follow-up commits and is historical evidence only. Later runs have exposed test failures described in the latest execution update. CI has not yet verified the latest branch head. A clean Windows clone and full local environment run have not been performed.
 
 ## Latest follow-up commits
 
@@ -60,15 +71,15 @@ The Python dependency-lock refresh job was **skipped**, as expected for the pull
 - Quality scoring documents an issue-overlap approximation because full affected-row sets are not persisted.
 - Full browser-driven UI workflows, human relationship decision persistence, and target-host production behavior are not yet verified.
 - CSV uploads use memory storage with defaults of 50 MiB/file, 10 files and 100 MiB aggregate request body; the concurrency guard is process-local, not distributed.
-- The upload service marks a failed version/job but the storage writer has no explicit partial-batch cleanup. Retention versus rollback needs a deliberate, tested policy.
-- The profiler timeout default is 5 seconds; larger upload/profiling workloads need representative timing and memory benchmarks before changing it.
+- The storage writer now attempts rollback of files created during a partially failed batch; the new regression test still requires a passing latest CI run. Files from a fully written batch whose later database/profiling step fails are retained under the failed version for diagnostics/retry; this retention policy should be documented and reviewed.
+- The CSV profiler timeout default is 5 seconds; larger CSV workloads need representative timing and memory benchmarks before changing it. Image profiling retains a minimum 5-minute timeout, now covering response-body consumption; large archive benchmarks are still required.
 
 ## Next execution tasks
 
-1. Confirm the exact latest branch head and PR status, then inspect the updated diff.
-2. Wait for or trigger CI for the latest commits; inspect job conclusions and test output, not only the overall badge.
-3. Fix any genuine test or build failures without weakening correctness checks.
-4. Expand labeled evaluation fixtures for small parent tables, coincidental overlaps, nulls, duplicates, mixed types and competing candidate parents; report precision, recall, F1, false positives and false negatives.
+1. Confirm CI for commit `753883dd1cece9581e8e4ef19989dfd61107de88`; fix any genuine failures and rerun until green.
+2. Update this progress file and PR description with actual latest CI outcomes.
+3. Add a reproducible relationship accuracy report with precision, recall, F1, false positives and false negatives against the checked-in ground-truth manifest.
+4. Expand labeled evaluation fixtures for small parent tables, coincidental overlaps, nulls, duplicates, mixed types and competing candidate parents; report metrics by fixture class.
 5. Continue route-by-route review of API authorization, validation, transaction behavior, upload cleanup, profiling timeouts and resource limits.
 6. Audit relationship graph/table filters and confirm/reject workflow against the actual UI and persistence model.
 7. Review RAG grounding, source citations, tenant isolation, provider failure handling and prompt-injection boundaries.
