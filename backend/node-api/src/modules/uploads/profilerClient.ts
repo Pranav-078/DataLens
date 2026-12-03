@@ -108,12 +108,14 @@ export interface ProfileTablesResponse {
   /** Compact, exact full-dataset issue groups. Optional for old test fixtures/clients. */
   aggregatedIssues?: ProfileAggregatedIssue[];
   relationships: ProfileRelationship[];
+  manyToManyRelationships?: Array<Record<string, unknown>>;
 }
 
 export interface ProfileRelationshipsResponse {
   status: "relationships_inferred";
   tableCount: number;
   relationships: ProfileRelationship[];
+  manyToManyRelationships?: Array<Record<string, unknown>>;
 }
 
 function isProfileFinding(value: unknown): value is ProfileFinding {
