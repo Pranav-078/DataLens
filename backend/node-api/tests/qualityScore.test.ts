@@ -145,6 +145,27 @@ describe("computeQualityScore — referential integrity", () => {
     expect(result.referentialIntegrity).toBe(90); // mean(100, 80) = 90
   });
 
+  it("excludes rejected candidates from referential integrity scoring", () => {
+    const result = computeQualityScore([], [
+      relationship({ status: "rejected", orphan_percentage: 95 }),
+      relationship({ status: "confirmed", orphan_percentage: 10 }),
+    ]);
+    expect(result.referentialIntegrity).toBe(90);
+    const breakdown = result.calculationBreakdown as any;
+    expect(breakdown.dimensions.referentialIntegrity.contributingRelationships).toHaveLength(1);
+    expect(breakdown.dimensions.referentialIntegrity.contributingRelationships[0].status).toBe("confirmed");
+  });
+
+  it("returns N/A when every inferred relationship has been rejected", () => {
+    const result = computeQualityScore([], [
+      relationship({ status: "rejected", orphan_percentage: 100 }),
+    ]);
+    expect(result.referentialIntegrity).toBeNull();
+    expect(result.applicableDimensions).not.toContain("referentialIntegrity");
+    expect((result.calculationBreakdown as any).dimensions.referentialIntegrity.reason)
+      .toContain("all inferred relationships were rejected");
+  });
+
   it("zero relationships -> referentialIntegrity is null (N/A), never 0", () => {
     const result = computeQualityScore([issue({ affectedPercentage: 50 })], []);
     expect(result.referentialIntegrity).toBeNull();
