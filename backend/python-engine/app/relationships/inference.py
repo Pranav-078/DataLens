@@ -17,30 +17,32 @@ input tables always produce byte-identical output.
 
 ────────────────────────────────────────────────────────────────────────
 ALGORITHM (Phase 2 design, reusing the exact weights specified in the
-approved architecture review — see docs/phase2.md for the full writeup)
+approved architecture review — see the relationship inference tests and repository documentation for the full writeup)
 ────────────────────────────────────────────────────────────────────────
 
 Stage 0 — parent candidates: a column qualifies as a PARENT (the "one"
-  side of a relationship) only if it looks like a real key:
-      uniqueness_ratio  >= MIN_PARENT_UNIQUENESS
+  side of a relationship) only if it is a genuinely unique, sufficiently
+  populated, low-null identifier:
+      uniqueness_ratio  >= MIN_PARENT_UNIQUENESS (currently exactly 1.0)
       null_percentage   <= MAX_PARENT_NULL_PCT
       distinct_count    >= MIN_PARENT_DISTINCT_COUNT
       inferred_type     in {"integer", "string"}   (never float/date/boolean)
 
-Stage 1 — hard gates per (parent, child) candidate pair, checked BEFORE any
-  expensive value-level work and before computing a confidence score at
-  all. A pair failing any of these is not scored, not returned, and never
-  becomes a "relationship" purely because two column names look similar:
+Stage 1 — hard gates per (parent, child) candidate pair:
       no self-relationships (parent_table != child_table)
       types must be compatible (see type_exactness)
-      child.distinct_count <= parent.distinct_count * MAX_CHILD_TO_PARENT_DISTINCT_RATIO
       child.null_percentage <= MAX_CHILD_NULL_PCT
       containment (see Stage 2) >= MIN_CONTAINMENT
+  There is deliberately NO child-to-parent cardinality-ratio gate: a child
+  with many distinct invalid values must remain eligible for orphan
+  reporting instead of being silently discarded.
 
-Stage 2 — containment: vectorized, set/hash-based, O(n) per column pair —
-  never a row-by-row or O(n^2) comparison. This is also where orphan
-  detection happens, as a direct byproduct of the same containment check
-  (the schema stores orphan stats ON the relationship row, not separately).
+Stage 2 — containment: cached hash-based membership over distinct child
+  values. Each source column's frequencies are computed once per request;
+  each pair then checks the child's distinct values against the parent
+  key set. Distinct-value containment drives relationship evidence and
+  confidence, while row-weighted orphan counts/percentages preserve the
+  actual number of affected records.
 
 Stage 3 — name similarity: normalized-token comparison, falling back to
   difflib.SequenceMatcher (Python stdlib — no new dependency) rather than
@@ -82,13 +84,12 @@ from datasage_profiler.utils import is_missing
 # ──────────────────────────────────────────────────────────────────────
 
 # Stage 0 — what makes a column a plausible parent/primary key.
-MIN_PARENT_UNIQUENESS = 0.99
+MIN_PARENT_UNIQUENESS = 1.0
 MAX_PARENT_NULL_PCT = 0.10
 MIN_PARENT_DISTINCT_COUNT = 20
 PARENT_CANDIDATE_TYPES = frozenset({"integer", "string"})
 
 # Stage 1 — hard gates applied before any relationship can be scored.
-MAX_CHILD_TO_PARENT_DISTINCT_RATIO = 1.05
 MAX_CHILD_NULL_PCT = 60.0
 MIN_CONTAINMENT = 0.50
 
@@ -203,7 +204,7 @@ def _is_parent_candidate(profile: ColumnProfile) -> bool:
     uniqueness_ratio = profile.unique_count / profile.non_null_count
     # A candidate labelled as a unique parent key must be genuinely unique;
     # a 99% threshold silently admits duplicate identifiers on large tables.
-    if uniqueness_ratio < 1.0:
+    if uniqueness_ratio < MIN_PARENT_UNIQUENESS:
         return False
     if profile.unique_count < MIN_PARENT_DISTINCT_COUNT:
         return False
