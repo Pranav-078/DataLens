@@ -87,6 +87,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
         with:
@@ -107,13 +109,31 @@ jobs:
         run: python -m pytest -q
       - name: Evaluate relationships against labelled clean fixture
         run: python ../../evaluation/relationship_accuracy.py
-      - name: Upload tested Python dependency locks
+      - name: Benchmark main and candidate on identical clean fixture
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/datalens-benchmark
+          git fetch origin main --depth=1
+          git worktree add --detach /tmp/datalens-main FETCH_HEAD
+          python /tmp/datalens-main/evaluation/relationship_benchmark.py \
+            --dataset-dir /tmp/datalens-main/fixtures/data/v1_clean \
+            --repeat 3 --warmup 1 --output /tmp/datalens-benchmark/main.json
+          python ../../evaluation/relationship_benchmark.py \
+            --dataset-dir ../../fixtures/data/v1_clean \
+            --repeat 3 --warmup 1 --output /tmp/datalens-benchmark/candidate.json
+          python ../../evaluation/compare_benchmarks.py \
+            --baseline /tmp/datalens-benchmark/main.json \
+            --candidate /tmp/datalens-benchmark/candidate.json \
+            --output /tmp/datalens-benchmark/comparison.json
+          cat /tmp/datalens-benchmark/comparison.json
+      - name: Upload tested Python dependency locks and benchmark reports
         uses: actions/upload-artifact@v6
         with:
           name: python-dependency-locks
           path: |
             backend/python-engine/requirements.lock
             backend/python-engine/requirements-dev.lock
+            /tmp/datalens-benchmark/*.json
           if-no-files-found: error
 
 
