@@ -427,6 +427,14 @@ class TestMissingValueEvidence:
         assert relation.evidence["child_missing_count"] == 3
         assert relation.evidence["child_row_count"] == 5
         assert relation.evidence["parent_row_count"] == 30
+        assert relation.evidence["parent_key_is_unique"] is True
+        assert relation.evidence["parent_duplicate_rows_count"] == 0
+        assert relation.evidence["matched_row_count"] == 1
+        assert relation.evidence["unmatched_row_count"] == 1
+        assert relation.evidence["referential_integrity_ratio"] == 0.5
+        assert relation.evidence["normalization_method"] == "exact_string"
+        assert relation.evidence["verification_level"] == "moderate_inferred"
+        assert "some_non_null_child_rows_do_not_match_the_parent_key" in relation.evidence["uncertainty_reasons"]
 
     def test_parent_with_more_than_ten_percent_blank_identifiers_is_not_a_parent_key(self):
         parent = pd.DataFrame({
