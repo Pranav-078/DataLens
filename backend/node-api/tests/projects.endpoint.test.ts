@@ -24,7 +24,7 @@ beforeEach(() => {
 /** Seeds one project with one version, two tables (with columns + stats),
  * one issue, one relationship, and a computed score. Returns every id a
  * test might need, so individual tests stay short. */
-async function seedFullVersion(relationshipShape = "one_to_many") {
+async function seedFullVersion(relationshipShape = "one_to_many", manyToManyGroups: any[] = []) {
   const project = await db.project.create({ data: { name: "Acme" } });
   const version = await db.datasetVersion.create({
     data: { projectId: project.id, versionNumber: 1, status: "ready" },
@@ -70,7 +70,7 @@ async function seedFullVersion(relationshipShape = "one_to_many") {
       parentTableId: customersTable.id, parentColumnId: idColumn.id,
       childTableId: ordersTable.id, childColumnId: (await db.datasetColumn.findMany({ where: { tableId: { in: [ordersTable.id] } } }))[0]!.id,
       confidence: 0.96, confidenceBand: "high", status: "inferred",
-      valueOverlap: 0.98, orphanCount: 2, orphanPercentage: 5, orphanExamples: ["BAD1"], evidence: { relationship_shape: relationshipShape },
+      valueOverlap: 0.98, orphanCount: 2, orphanPercentage: 5, orphanExamples: ["BAD1"], evidence: { relationship_shape: relationshipShape, many_to_many_groups: manyToManyGroups },
     },
   });
 
@@ -297,6 +297,25 @@ describe("GET /projects/:projectId/versions/:versionId/relationships", () => {
     const otherProject = await db.project.create({ data: { name: "Other" } });
     const res = await request(app).get(`/projects/${otherProject.id}/versions/${version.id}/relationships`);
     expect(res.status).toBe(404);
+  });
+});
+
+describe("GET /projects/:projectId/versions/:versionId/relationships many-to-many summaries", () => {
+  it("returns deduplicated bridge summaries stored in relationship evidence", async () => {
+    const group = {
+      id: "author_books|authors.author_id.author_id|books.book_id.book_id",
+      relationship_type: "many_to_many",
+      left_parent_table: "authors",
+      right_parent_table: "books",
+      bridge_table: "author_books",
+      complete_pair_rows: 60,
+      distinct_pair_count: 60,
+    };
+    const { project, version } = await seedFullVersion("one_to_many", [group]);
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.manyToManyRelationships).toEqual([group]);
   });
 });
 
