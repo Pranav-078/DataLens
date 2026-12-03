@@ -73,6 +73,16 @@ export interface ColumnStatisticsRow {
   uniquenessRatio: number;
 }
 
+export interface QualityIssueWhereInput {
+  versionId: string;
+  severity?: string;
+  OR?: Array<{
+    title?: { contains: string; mode: "insensitive" };
+    description?: { contains: string; mode: "insensitive" };
+    issueType?: { contains: string; mode: "insensitive" };
+  }>;
+}
+
 export interface QualityIssueRow extends IdRow {
   versionId: string;
   tableId: string | null;
@@ -288,7 +298,7 @@ export interface ProfilingDb {
       take: number;
       orderBy: { createdAt: "desc" };
     }): Promise<QualityIssueRow[]>;
-    count(args: { where: { versionId: string } }): Promise<number>;
+    count(args: { where: QualityIssueWhereInput }): Promise<number>;
   };
   inferredRelationship: {
     create(args: { data: CreateInferredRelationshipInput }): Promise<IdRow>;
