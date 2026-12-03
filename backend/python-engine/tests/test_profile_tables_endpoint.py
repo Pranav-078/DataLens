@@ -60,6 +60,31 @@ def test_profile_tables_response_includes_table_and_column_profile_summaries():
     assert 0.0 <= email_col["uniquenessRatio"] <= 1.0
 
 
+def test_profile_endpoint_keeps_empty_and_whitespace_only_counts_distinct():
+    resp = client.post(
+        "/internal/profile/tables",
+        json={
+            "tables": [{
+                "tableName": "values",
+                "csvContent": "value\\n\\n   \\n\\t\\nNULL\\nNA\\ntext\\n",
+            }]
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    column = body["tables"][0]["columns"][0]
+    assert column["nullCount"] == 2
+    assert column["emptyStringCount"] == 1
+    assert column["whitespaceOnlyCount"] == 2
+
+    issue_counts = {
+        issue["issueType"]: issue["affectedRows"]
+        for issue in body["aggregatedIssues"]
+    }
+    assert issue_counts["empty_string"] == 1
+    assert issue_counts["whitespace_only"] == 2
+
+
 def test_uniqueness_ratio_is_none_when_column_has_zero_non_null_values():
     """Both data rows are the NULL sentinel, so non_null_count is 0 for this
     column — this is exactly the case uniquenessRatio's None-guard exists
