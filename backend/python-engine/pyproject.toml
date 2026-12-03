@@ -9,6 +9,9 @@ dependencies = [
     "pydantic==2.9.2",
     "pydantic-settings==2.5.2",
     "pandas==2.2.3",
+    "Pillow==13.0.0",
+    "ImageHash==4.3.2",
+    "python-multipart==0.0.34",
 ]
 
 [project.optional-dependencies]
