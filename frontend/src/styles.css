@@ -875,3 +875,7 @@ html[data-theme="dark"] .rel-key-candidate-card p{color:#d2b48a}
 .rel-preview-note{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px solid #dce7ed;border-radius:8px;background:#f5f9fb;color:#617d8d;font-size:9px;line-height:1.5}
 .rel-preview-note svg{flex:none;margin-top:1px}
 html[data-theme="dark"] .rel-preview-note{background:#17242a;border-color:#354d59;color:#a6bfcb}
+
+.fast-preview-banner{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px solid #dce7ed;border-radius:8px;background:#f5f9fb;color:#617d8d;font-size:9px;line-height:1.5}
+.fast-preview-banner svg{flex:none;margin-top:1px}
+html[data-theme="dark"] .fast-preview-banner{background:#17242a;border-color:#354d59;color:#a6bfcb}
