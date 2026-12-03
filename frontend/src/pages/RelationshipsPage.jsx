@@ -422,12 +422,15 @@ export function RelationshipsPage({ projectId, versionId }) {
             ? "Primary key candidate"
             : candidate.isReferenceKeyCandidate
               ? "Nullable unique reference key"
-              : humanize(candidate.candidateStatus || "rejected");
+              : candidate.isSmallLookupCandidate
+                ? "Small lookup · manual review"
+                : humanize(candidate.candidateStatus || "rejected");
           const confidence = candidate.confidence == null ? "N/A" : (n(candidate.confidence) * 100).toFixed(1) + "% heuristic";
           return <article className={"rel-key-candidate-card " + (candidate.isPrimaryKeyCandidate ? "valid" : "")} key={candidate.tableName + "." + candidate.columnName}>
             <div><strong>{candidate.tableName}.{candidate.columnName}</strong><span>{status}</span></div>
             <small>{confidence} · {count(candidate.evidence?.distinct_count)} distinct · {count(candidate.evidence?.duplicate_rows_count)} duplicate rows · {n(candidate.evidence?.missing_percentage).toFixed(1)}% missing</small>
             {candidate.rejectionReasons?.length > 0 && <p>{candidate.rejectionReasons.map(humanize).join(" · ")}</p>}
+            {candidate.reviewNotes?.length > 0 && <p>{candidate.reviewNotes.map(humanize).join(" · ")}</p>}
           </article>;
         })}
       </div>
