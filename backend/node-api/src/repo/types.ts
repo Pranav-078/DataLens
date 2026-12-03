@@ -211,6 +211,8 @@ export interface PrimaryKeyCandidateInput {
   candidate_status: string;
   is_primary_key_candidate: boolean;
   is_reference_key_candidate: boolean;
+  is_small_lookup_candidate: boolean;
+  review_notes: string[];
   confidence: number;
   confidence_semantics: string;
   inferred_type: string;
