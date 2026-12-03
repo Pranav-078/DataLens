@@ -198,8 +198,10 @@ export async function getQualityIssuesPaged(
 export interface RelationshipWithNames extends InferredRelationshipRow {
   parentTableName: string | null;
   parentColumnName: string | null;
+  parentColumnNames: Array<string | null>;
   childTableName: string | null;
   childColumnName: string | null;
+  childColumnNames: Array<string | null>;
 }
 
 export async function getRelationships(
@@ -218,8 +220,12 @@ export async function getRelationships(
     ...rel,
     parentTableName: tableNameById.get(rel.parentTableId) ?? null,
     parentColumnName: columnById.get(rel.parentColumnId)?.name ?? null,
+    parentColumnNames: (rel.parentColumnIds?.length ? rel.parentColumnIds : [rel.parentColumnId])
+      .map((id) => columnById.get(id)?.name ?? null),
     childTableName: tableNameById.get(rel.childTableId) ?? null,
     childColumnName: columnById.get(rel.childColumnId)?.name ?? null,
+    childColumnNames: (rel.childColumnIds?.length ? rel.childColumnIds : [rel.childColumnId])
+      .map((id) => columnById.get(id)?.name ?? null),
   }));
 }
 
