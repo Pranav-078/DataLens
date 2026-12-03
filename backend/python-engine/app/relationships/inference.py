@@ -63,7 +63,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from itertools import combinations
+from itertools import combinations, product
 from typing import AbstractSet, Any, Optional
 import logging
 import re
@@ -119,6 +119,13 @@ MIN_CONTAINMENT = 0.50
 MIN_BRIDGE_PAIR_COVERAGE = 0.90
 MIN_BRIDGE_CONTAINMENT = 0.90
 MIN_BRIDGE_PAIR_ROWS = 20
+# Composite FK search is bounded to prevent combinatorial blow-up.
+MAX_COMPOSITE_KEY_COLUMNS = 3
+MAX_COMPOSITE_CHILD_OPTIONS_PER_COLUMN = 8
+MAX_COMPOSITE_MAPPINGS_PER_TABLE_PAIR = 500
+MIN_COMPOSITE_KEY_ROWS = 20
+MIN_COMPOSITE_CONTAINMENT = 0.90
+
 
 # Stage 4 — confidence weights. These four MUST sum to 1.0; see
 # test_relationships_inference.py's test asserting exactly that, so a
@@ -156,6 +163,9 @@ class RelationshipCandidate:
     orphan_percentage: float
     orphan_examples: list[str]
     evidence: dict[str, Any] = field(default_factory=dict)
+    # Ordered column mappings. Empty tuples mean a legacy single-column edge.
+    parent_columns: tuple[str, ...] = ()
+    child_columns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -780,6 +790,221 @@ def analyze_primary_key_candidates(
     )
 
 
+
+def _infer_composite_relationships(
+    tables: dict[str, pd.DataFrame],
+    profiles_by_table: dict[str, dict[str, ColumnProfile]],
+) -> list[RelationshipCandidate]:
+    """Infer bounded, ordered composite foreign-key mappings.
+
+    Parent tuples must be complete and unique across the full source table.
+    Child tuples with any missing component are excluded from containment and
+    reported separately; they are never silently treated as matching tuples.
+    Matching is exact after string representation (preserving leading zeros).
+    """
+    best_by_child_mapping: dict[
+        tuple[str, tuple[str, ...]], RelationshipCandidate
+    ] = {}
+
+    for parent_table in sorted(profiles_by_table):
+        parent_frame = tables.get(parent_table)
+        if parent_frame is None or len(parent_frame) < MIN_COMPOSITE_KEY_ROWS:
+            continue
+        parent_profiles = profiles_by_table[parent_table]
+        parent_columns: list[str] = []
+        for column_name, profile in sorted(parent_profiles.items()):
+            if column_name not in parent_frame.columns or profile.inferred_type not in PARENT_CANDIDATE_TYPES:
+                continue
+            mask = _non_missing_mask(parent_frame[column_name])
+            values = parent_frame.loc[mask, column_name].astype("string")
+            if len(values) < MIN_COMPOSITE_KEY_ROWS:
+                continue
+            # Components that are already complete single-column keys do not
+            # need a composite alternative.
+            if values.nunique(dropna=False) == len(parent_frame):
+                continue
+            parent_columns.append(column_name)
+
+        if len(parent_columns) < 2:
+            continue
+
+        for child_table in sorted(profiles_by_table):
+            if child_table == parent_table:
+                continue
+            child_frame = tables.get(child_table)
+            if child_frame is None or len(child_frame) < MIN_COMPOSITE_KEY_ROWS:
+                continue
+            child_profiles = profiles_by_table[child_table]
+
+            options_by_parent_column: dict[str, list[tuple[str, float, float]]] = {}
+            for parent_column in parent_columns:
+                parent_type = parent_profiles[parent_column].inferred_type
+                options: list[tuple[str, float, float]] = []
+                for child_column, child_profile in sorted(child_profiles.items()):
+                    if child_column not in child_frame.columns:
+                        continue
+                    if not _types_compatible(parent_type, child_profile.inferred_type):
+                        continue
+                    name_score = name_similarity(
+                        parent_table, parent_column, child_table, child_column
+                    )
+                    if name_score < MIN_RELATIONSHIP_NAME_SIMILARITY:
+                        continue
+                    options.append((
+                        child_column,
+                        name_score,
+                        type_exactness(parent_type, child_profile.inferred_type),
+                    ))
+                options.sort(key=lambda item: (-item[1], -item[2], item[0]))
+                if options:
+                    options_by_parent_column[parent_column] = options[
+                        :MAX_COMPOSITE_CHILD_OPTIONS_PER_COLUMN
+                    ]
+
+            eligible_parent_columns = [
+                column for column in parent_columns if column in options_by_parent_column
+            ]
+            if len(eligible_parent_columns) < 2:
+                continue
+
+            mappings_checked = 0
+            stop_search = False
+            for key_size in range(2, min(MAX_COMPOSITE_KEY_COLUMNS, len(eligible_parent_columns)) + 1):
+                for parent_key_columns in combinations(eligible_parent_columns, key_size):
+                    parent_complete_mask = pd.Series(True, index=parent_frame.index)
+                    for column in parent_key_columns:
+                        parent_complete_mask &= _non_missing_mask(parent_frame[column])
+                    parent_complete_frame = parent_frame.loc[
+                        parent_complete_mask, list(parent_key_columns)
+                    ].astype("string")
+                    # Parent tuples must be populated on every source row.
+                    if len(parent_complete_frame) != len(parent_frame):
+                        continue
+                    parent_tuples = list(parent_complete_frame.itertuples(index=False, name=None))
+                    parent_tuple_set = set(parent_tuples)
+                    if len(parent_tuple_set) != len(parent_tuples):
+                        continue
+
+                    option_lists = [options_by_parent_column[column] for column in parent_key_columns]
+                    for mapping in product(*option_lists):
+                        if len({item[0] for item in mapping}) != key_size:
+                            continue
+                        mappings_checked += 1
+                        if mappings_checked > MAX_COMPOSITE_MAPPINGS_PER_TABLE_PAIR:
+                            stop_search = True
+                            break
+
+                        child_key_columns = tuple(item[0] for item in mapping)
+                        child_complete_mask = pd.Series(True, index=child_frame.index)
+                        for column in child_key_columns:
+                            child_complete_mask &= _non_missing_mask(child_frame[column])
+                        child_complete_frame = child_frame.loc[
+                            child_complete_mask, list(child_key_columns)
+                        ].astype("string")
+                        if len(child_complete_frame) < MIN_COMPOSITE_KEY_ROWS:
+                            continue
+
+                        child_tuples = list(child_complete_frame.itertuples(index=False, name=None))
+                        child_tuple_set = set(child_tuples)
+                        if not child_tuple_set:
+                            continue
+                        matched_distinct = child_tuple_set & parent_tuple_set
+                        containment = len(matched_distinct) / len(child_tuple_set)
+                        if containment < MIN_COMPOSITE_CONTAINMENT:
+                            continue
+
+                        orphan_rows = sum(1 for value in child_tuples if value not in parent_tuple_set)
+                        partial_null_rows = len(child_frame) - len(child_complete_frame)
+                        name_score = sum(item[1] for item in mapping) / key_size
+                        type_score = sum(item[2] for item in mapping) / key_size
+                        completeness_score = len(child_complete_frame) / len(child_frame)
+                        confidence = round(
+                            CONFIDENCE_WEIGHT_CONTAINMENT * containment
+                            + CONFIDENCE_WEIGHT_NAME_SIMILARITY * name_score
+                            + CONFIDENCE_WEIGHT_TYPE_EXACTNESS * type_score
+                            + CONFIDENCE_WEIGHT_NULL_RATE * completeness_score,
+                            6,
+                        )
+                        if confidence < MIN_CONFIDENCE_TO_REPORT:
+                            continue
+
+                        orphan_percentage = round(100.0 * orphan_rows / len(child_complete_frame), 3)
+                        evidence = {
+                            "relationship_type": "composite_foreign_key",
+                            "relationship_shape": "composite_foreign_key",
+                            "verification_level": "strong_inferred" if confidence >= CONFIDENCE_BAND_HIGH_MIN else "moderate_inferred",
+                            "confidence_semantics": "heuristic_score_not_probability",
+                            "parent_columns": list(parent_key_columns),
+                            "child_columns": list(child_key_columns),
+                            "key_column_count": key_size,
+                            "parent_tuple_count": len(parent_tuples),
+                            "parent_distinct_tuple_count": len(parent_tuple_set),
+                            "parent_tuple_is_unique": True,
+                            "parent_partial_null_rows": 0,
+                            "child_row_count": len(child_frame),
+                            "child_complete_tuple_rows": len(child_complete_frame),
+                            "child_partial_null_tuple_rows": partial_null_rows,
+                            "child_distinct_tuple_count": len(child_tuple_set),
+                            "matched_distinct_child_tuples": len(matched_distinct),
+                            "unmatched_distinct_child_tuples": len(child_tuple_set) - len(matched_distinct),
+                            "unmatched_child_rows": orphan_rows,
+                            "orphan_count": orphan_rows,
+                            "orphan_percentage": orphan_percentage,
+                            "tuple_containment": round(containment, 6),
+                            "name_similarity": round(name_score, 6),
+                            "type_exactness": round(type_score, 6),
+                            "child_tuple_completeness": round(completeness_score, 6),
+                            "search_limit_per_table_pair": MAX_COMPOSITE_MAPPINGS_PER_TABLE_PAIR,
+                            "search_mappings_evaluated": mappings_checked,
+                            "matching_semantics": "exact_string_tuple; leading zeros preserved",
+                            "uncertainty_reasons": (
+                                ["some_child_rows_have_missing_composite_key_components"]
+                                if partial_null_rows else []
+                            ),
+                        }
+                        candidate = RelationshipCandidate(
+                            parent_table=parent_table,
+                            parent_column=parent_key_columns[0],
+                            child_table=child_table,
+                            child_column=child_key_columns[0],
+                            confidence=confidence,
+                            confidence_band=_confidence_band(confidence),
+                            value_overlap=round(containment, 6),
+                            orphan_count=orphan_rows,
+                            orphan_percentage=orphan_percentage,
+                            orphan_examples=[],
+                            evidence=evidence,
+                            parent_columns=tuple(parent_key_columns),
+                            child_columns=tuple(child_key_columns),
+                        )
+                        child_mapping_key = (child_table, tuple(child_key_columns))
+                        existing = best_by_child_mapping.get(child_mapping_key)
+                        if (
+                            existing is None
+                            or candidate.confidence > existing.confidence
+                            or (
+                                candidate.confidence == existing.confidence
+                                and (candidate.parent_table, candidate.parent_columns)
+                                < (existing.parent_table, existing.parent_columns)
+                            )
+                        ):
+                            best_by_child_mapping[child_mapping_key] = candidate
+                    if stop_search:
+                        break
+                if stop_search:
+                    break
+
+    return sorted(
+        best_by_child_mapping.values(),
+        key=lambda candidate: (
+            candidate.child_table,
+            candidate.child_columns,
+            candidate.parent_table,
+            candidate.parent_columns,
+        ),
+    )
+
+
 def infer_relationships(
     tables: dict[str, "pd.DataFrame"],
     table_profiles: list[DatasetProfile],
@@ -1011,8 +1236,18 @@ def infer_relationships(
             candidate.evidence["ambiguous_parent_candidates"] = False
         results.append(candidate)
 
+    # Composite relationships are separate structured mappings. They reuse
+    # this relationship subsystem and are bounded by named search limits.
+    composite_relationships = _infer_composite_relationships(tables, profiles_by_table)
+    results.extend(composite_relationships)
+
     # Deterministic output order, independent of dict iteration order.
-    results.sort(key=lambda r: (r.child_table, r.child_column, r.parent_table, r.parent_column))
+    results.sort(key=lambda r: (
+        r.child_table,
+        r.child_columns or (r.child_column,),
+        r.parent_table,
+        r.parent_columns or (r.parent_column,),
+    ))
     _LOGGER.info(
         "relationship inference complete parents=%d candidate_pairs=%d cached_columns=%d relationships=%d parent_candidate_errors=%d candidate_pair_errors=%d elapsed_ms=%.1f",
         len(parent_candidates),
