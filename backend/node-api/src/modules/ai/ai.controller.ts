@@ -85,11 +85,15 @@ export async function uploadKnowledgeDocument(req: Request, res: Response) {
   try {
     // Complete external embedding calls before opening the DB transaction.
     // A provider failure cannot leave a partially indexed document.
-    const embeddedChunks: Array<{ chunk: typeof chunks[number]; vectorLiteral: string }> = [];
-    for (const chunk of chunks) {
-      const vector = await embedText(chunk.content);
-      embeddedChunks.push({ chunk, vectorLiteral: "[" + vector.join(",") + "]" });
-    }
+    const embeddedVectors = await mapWithConcurrency(
+      chunks,
+      config.RAG_EMBEDDING_CONCURRENCY,
+      chunk => embedText(chunk.content),
+    );
+    const embeddedChunks = chunks.map((chunk, index) => ({
+      chunk,
+      vectorLiteral: "[" + embeddedVectors[index]!.join(",") + "]",
+    }));
 
     // Persist every vector and mark the document ready atomically.
     await prisma.$transaction(async tx => {
