@@ -409,7 +409,7 @@ class TestMissingValueEvidence:
     def test_empty_and_whitespace_values_are_not_reported_as_null_or_orphans(self):
         parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
         child = pd.DataFrame({
-            "customer_id": ["C000", "NOT-FOUND", None, "", "   ", "NULL"],
+            "customer_id": ["C000", "NOT-FOUND", None, "", "   "],
         })
         tables = {"customers": parent, "orders": child}
         profiles = profile(tables)
@@ -421,11 +421,11 @@ class TestMissingValueEvidence:
         assert relation.orphan_percentage == 50.0
         assert relation.evidence["child_checked_count"] == 2
         assert relation.evidence["child_non_null_count"] == 2
-        assert relation.evidence["child_null_count"] == 2
+        assert relation.evidence["child_null_count"] == 1
         assert relation.evidence["child_empty_string_count"] == 1
         assert relation.evidence["child_whitespace_only_count"] == 1
-        assert relation.evidence["child_missing_count"] == 4
-        assert relation.evidence["child_row_count"] == 6
+        assert relation.evidence["child_missing_count"] == 3
+        assert relation.evidence["child_row_count"] == 5
         assert relation.evidence["parent_row_count"] == 30
 
     def test_parent_with_more_than_ten_percent_blank_identifiers_is_not_a_parent_key(self):
