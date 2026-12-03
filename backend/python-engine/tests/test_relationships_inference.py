@@ -520,7 +520,8 @@ class TestMixedIdentifierTypes:
         assert relationship.evidence["score_terms"]["type_exactness"] == 0.6
         assert relationship.value_overlap == pytest.approx(19 / 30)
         assert relationship.orphan_count == 11
-        assert set(relationship.orphan_examples) == {"001", *[f"external-{i}" for i in range(10)]}
+        # The API deliberately caps orphan examples to five deterministic values.
+        assert relationship.orphan_examples == ["001", "external-0", "external-1", "external-2", "external-3"]
 
 
 class TestErrorObservability:
