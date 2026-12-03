@@ -89,6 +89,12 @@ def test_profile_endpoint_exposes_many_to_many_bridge_evidence():
     assert group["complete_pair_rows"] == 60
     assert group["distinct_pair_count"] == 60
     assert len(body["relationships"]) == 2
+    primary_keys = [
+        (item["table_name"], item["column_name"])
+        for item in body["primaryKeyCandidates"]
+        if item["is_primary_key_candidate"]
+    ]
+    assert set(primary_keys) == {("authors", "author_id"), ("books", "book_id")}
     assert all(
         relationship["evidence"]["many_to_many_groups"]
         for relationship in body["relationships"]
