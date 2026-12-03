@@ -101,6 +101,7 @@ model DatasetColumn {
   semanticType             String?                @map("semantic_type")
   isPkCandidate            Boolean                @default(false) @map("is_pk_candidate")
   pkConfidence             Decimal?               @map("pk_confidence") @db.Decimal(4, 3)
+  pkCandidateEvidence      Json?                  @map("pk_candidate_evidence")
   statistics               ColumnStatistics?
   table                    DatasetTable           @relation(fields: [tableId], references: [id], onDelete: Cascade)
   relationshipsAsChildCol  InferredRelationship[] @relation("RelChildColumn")
@@ -116,6 +117,9 @@ model DatasetColumn {
 model ColumnStatistics {
   columnId         String        @id @map("column_id")
   nullCount        Int           @map("null_count")
+  nonMissingCount  Int           @default(0) @map("non_missing_count")
+  emptyStringCount Int           @default(0) @map("empty_string_count")
+  whitespaceOnlyCount Int       @default(0) @map("whitespace_only_count")
   nullPercentage   Decimal       @map("null_percentage") @db.Decimal(6, 3)
   distinctCount    Int           @map("distinct_count")
   uniquenessRatio  Decimal       @map("uniqueness_ratio") @db.Decimal(6, 5)
