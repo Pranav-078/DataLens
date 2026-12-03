@@ -937,7 +937,7 @@ class TestDateAndUuidRelationshipKeys:
 
         assert len(matches) == 1
         assert matches[0].value_overlap == 1.0
-        assert matches[0].evidence["type_exactness"] == 1.0
+        assert matches[0].evidence["score_terms"]["type_exactness"] == 1.0
         assert matches[0].evidence["normalization_method"] == "exact_string"
 
     def test_uuid_string_identifiers_are_supported_without_numeric_coercion(self):
