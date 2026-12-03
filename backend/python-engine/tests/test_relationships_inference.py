@@ -496,9 +496,11 @@ class TestFullSourceParentValidation:
 class TestMixedIdentifierTypes:
     def test_digit_string_child_matches_integer_parent_without_numeric_coercion(self):
         customers = pd.DataFrame({"id": list(range(1, 31))})
-        child_ids = [str(value) for value in range(1, 31)]
+        # Keep fewer than 80% numeric-looking values so the profiler
+        # classifies this column as string, while retaining >50% overlap.
+        child_ids = [str(value) for value in range(1, 21)]
         child_ids[0] = "001"  # not the same identifier as integer 1
-        child_ids[-1] = "not-a-number"  # keeps the child column string-typed
+        child_ids.extend(f"external-{value}" for value in range(10))
         orders = pd.DataFrame({
             "order_id": [f"O{i:03d}" for i in range(30)],
             "customer_id": child_ids,
@@ -516,9 +518,9 @@ class TestMixedIdentifierTypes:
         assert relationship.evidence["parent_type"] == "integer"
         assert relationship.evidence["child_type"] == "string"
         assert relationship.evidence["score_terms"]["type_exactness"] == 0.6
-        assert relationship.value_overlap == pytest.approx(28 / 30)
-        assert relationship.orphan_count == 2
-        assert set(relationship.orphan_examples) == {"001", "not-a-number"}
+        assert relationship.value_overlap == pytest.approx(19 / 30)
+        assert relationship.orphan_count == 11
+        assert set(relationship.orphan_examples) == {"001", *[f"external-{i}" for i in range(10)]}
 
 
 class TestErrorObservability:
