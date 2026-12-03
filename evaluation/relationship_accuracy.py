@@ -36,6 +36,18 @@ def load_tables(directory: Path) -> dict[str, pd.DataFrame]:
     return tables
 
 
+def _is_valid_parent_key(series: pd.Series) -> bool:
+    values = series.astype("string")
+    normalized = values.str.strip().str.casefold()
+    missing_tokens = {"", "null", "na", "n/a", "nan", "none"}
+    non_missing = values.loc[~(values.isna() | normalized.isin(missing_tokens))]
+    return (
+        len(non_missing) >= 20
+        and len(non_missing) == len(values)
+        and non_missing.nunique(dropna=False) == len(non_missing)
+    )
+
+
 def expected_relationships(
     manifest: dict[str, Any], tables: dict[str, pd.DataFrame]
 ) -> set[tuple[str, str, str, str]]:
@@ -43,19 +55,55 @@ def expected_relationships(
     for item in manifest["foreign_keys"]:
         parent_table = item["to_table"]
         parent_column = item["to_column"]
-        values = tables[parent_table][parent_column].astype(str)
-        non_missing = values[~values.isin({"", "NULL"})]
-        # A relationship cannot be expected from a parent column that is
-        # itself invalid as a key in this particular fixture version.
-        if (
-            len(non_missing) >= 20
-            and len(non_missing) == len(values)
-            and non_missing.nunique(dropna=False) == len(non_missing)
-        ):
-            expected.add((
-                parent_table, parent_column,
-                item["from_table"], item["from_column"],
-            ))
+        child_table = item["from_table"]
+        child_column = item["from_column"]
+        if parent_table not in tables or child_table not in tables:
+            continue
+        if parent_column not in tables[parent_table] or child_column not in tables[child_table]:
+            continue
+        # Only count a labelled FK as expected when its parent key remains
+        # valid in this fixture version. A duplicate or missing parent key is
+        # a real defect, not a valid unique parent candidate.
+        if _is_valid_parent_key(tables[parent_table][parent_column]):
+            expected.add((parent_table, parent_column, child_table, child_column))
+    return expected
+
+
+def _many_to_many_key(item: dict[str, Any]) -> tuple[str, ...]:
+    endpoints = sorted([
+        (item["left_parent_table"], item["left_parent_column"], item["left_bridge_column"]),
+        (item["right_parent_table"], item["right_parent_column"], item["right_bridge_column"]),
+    ])
+    return (
+        endpoints[0][0], endpoints[0][1],
+        endpoints[1][0], endpoints[1][1],
+        item["bridge_table"], endpoints[0][2], endpoints[1][2],
+    )
+
+
+def expected_many_to_many_relationships(
+    manifest: dict[str, Any],
+    tables: dict[str, pd.DataFrame],
+    expected_edges: set[tuple[str, str, str, str]],
+) -> set[tuple[str, ...]]:
+    expected = set()
+    for item in manifest.get("many_to_many_bridges", []):
+        left_edge = (
+            item["left_parent_table"], item["left_parent_column"],
+            item["bridge_table"], item["left_bridge_column"],
+        )
+        right_edge = (
+            item["right_parent_table"], item["right_parent_column"],
+            item["bridge_table"], item["right_bridge_column"],
+        )
+        if left_edge not in expected_edges or right_edge not in expected_edges:
+            continue
+        if item["bridge_table"] not in tables:
+            continue
+        bridge = tables[item["bridge_table"]]
+        if item["left_bridge_column"] not in bridge or item["right_bridge_column"] not in bridge:
+            continue
+        expected.add(_many_to_many_key(item))
     return expected
 
 
@@ -85,7 +133,12 @@ def main() -> int:
         for item in inferred
     }
     many_to_many = infer_many_to_many_relationships(tables, inferred)
+    expected_many_to_many = expected_many_to_many_relationships(manifest, tables, expected)
+    actual_many_to_many = {_many_to_many_key(item) for item in many_to_many}
     report = evaluate_relationship_sets(expected, actual)
+    report["many_to_many_metrics"] = evaluate_relationship_sets(
+        expected_many_to_many, actual_many_to_many
+    )
     report["many_to_many_relationships"] = many_to_many
     report["many_to_many_count"] = len(many_to_many)
     report.update({
