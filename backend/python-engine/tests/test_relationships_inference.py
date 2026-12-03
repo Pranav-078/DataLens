@@ -447,7 +447,7 @@ class TestPrimaryKeyCandidateDiagnostics:
         profiles = profile(tables)
         candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
 
-        assert candidate["candidate_status"] == "reference_key_candidate"
+        assert candidate["candidate_status"] == "reference_key_candidate", candidate
         assert candidate["is_primary_key_candidate"] is False
         assert candidate["is_reference_key_candidate"] is True
         assert candidate["empty_string_count"] == 1
