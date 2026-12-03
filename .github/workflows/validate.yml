@@ -109,6 +109,10 @@ jobs:
         run: python -m pytest -q
       - name: Evaluate relationships against labelled clean fixture
         run: python ../../evaluation/relationship_accuracy.py
+      - name: Evaluate relationships against labelled dirty fixture
+        run: python ../../evaluation/relationship_accuracy.py --dataset-dir ../../fixtures/data/v2_dirty
+      - name: Evaluate relationships against labelled schema-drift fixture
+        run: python ../../evaluation/relationship_accuracy.py --dataset-dir ../../fixtures/data/v3_schema_drift
       - name: Benchmark main and candidate on identical clean fixture
         run: |
           set -euo pipefail
