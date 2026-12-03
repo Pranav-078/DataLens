@@ -70,6 +70,9 @@ export interface ProfileRelationship {
   parent_column: string;
   child_table: string;
   child_column: string;
+  /** Ordered key mapping; absent on older profiler responses. */
+  parent_columns?: string[];
+  child_columns?: string[];
   confidence: number;
   confidence_band: string;
   status: string;
@@ -223,6 +226,8 @@ function isProfileRelationship(value: unknown): value is ProfileRelationship {
     typeof v.parent_column === "string" &&
     typeof v.child_table === "string" &&
     typeof v.child_column === "string" &&
+    (v.parent_columns === undefined || (Array.isArray(v.parent_columns) && v.parent_columns.length >= 1 && v.parent_columns.every((column) => typeof column === "string"))) &&
+    (v.child_columns === undefined || (Array.isArray(v.child_columns) && v.child_columns.length >= 1 && v.child_columns.every((column) => typeof column === "string"))) &&
     typeof v.confidence === "number" &&
     typeof v.confidence_band === "string" &&
     typeof v.status === "string" &&
