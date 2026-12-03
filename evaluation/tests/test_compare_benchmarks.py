@@ -10,6 +10,8 @@ def _report(*, profile_ms: float, peak_bytes: int, relationships: list[dict]):
             "csv_load_once": 10.0,
             "profiling_median": profile_ms,
             "relationship_inference_median": 5.0,
+            "many_to_many_detection_median": 0.0,
+            "relationship_analysis_median": 5.0,
             "profile_plus_inference_median": profile_ms + 5.0,
         },
         "memory": {"python_traced_peak_bytes": peak_bytes},
@@ -47,3 +49,18 @@ def test_delta_percent_handles_missing_and_zero_baselines():
     assert delta_percent(0, 10) is None
     assert delta_percent(None, 10) is None
     assert delta_percent(10, 12) == 20.0
+
+def test_comparison_supports_baseline_without_many_to_many_timing():
+    before = _report(profile_ms=100.0, peak_bytes=1000, relationships=[])
+    after = _report(profile_ms=100.0, peak_bytes=1000, relationships=[])
+    before["timings_ms"].pop("many_to_many_detection_median")
+    before["timings_ms"].pop("relationship_analysis_median")
+    after["timings_ms"]["many_to_many_detection_median"] = 12.0
+    after["timings_ms"]["relationship_analysis_median"] = 17.0
+
+    result = compare(before, after)
+
+    assert result["timings_ms"]["many_to_many_detection_median"]["baseline"] == 0.0
+    assert result["timings_ms"]["many_to_many_detection_median"]["candidate"] == 12.0
+    assert result["timings_ms"]["relationship_analysis_median"]["baseline"] == 5.0
+    assert result["timings_ms"]["relationship_analysis_median"]["candidate"] == 17.0
