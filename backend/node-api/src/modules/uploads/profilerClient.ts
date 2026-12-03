@@ -142,6 +142,7 @@ export interface ProfileRelationshipsResponse {
   tableCount: number;
   relationships: ProfileRelationship[];
   manyToManyRelationships?: Array<Record<string, unknown>>;
+  primaryKeyCandidates?: PrimaryKeyCandidate[];
 }
 
 function isProfileFinding(value: unknown): value is ProfileFinding {
