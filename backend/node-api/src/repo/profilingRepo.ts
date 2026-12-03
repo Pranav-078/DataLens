@@ -5,6 +5,7 @@ import type {
   CreateQualityIssueInput,
   CreateInferredRelationshipInput,
   CreateQualityScoreInput,
+  PrimaryKeyCandidateInput,
 } from "./types.js";
 import type { TableProfileSummary, ProfileRelationship } from "../modules/uploads/profilerClient.js";
 import type { AggregatedQualityIssue } from "../modules/uploads/issueAggregation.js";
@@ -138,23 +139,36 @@ export async function persistProfilingOutcome(
     tableProfiles: TableProfileSummary[];
     aggregatedIssues: AggregatedQualityIssue[];
     relationships: ProfileRelationship[];
+    primaryKeyCandidates: PrimaryKeyCandidateInput[];
   }
 ): Promise<void> {
   await db.$transaction(async (tx) => {
     // Columns + statistics, from Phase 1's own computed per-column profile.
     const columnIdByTableAndName: Record<string, string> = {};
+    const primaryKeyCandidateByColumn = new Map(
+      params.primaryKeyCandidates.map(candidate => [
+        `${candidate.table_name}\\u0000${candidate.column_name}`,
+        candidate,
+      ])
+    );
     for (const table of params.tableProfiles) {
       const tableId = params.tableIdByName[table.tableName];
       if (!tableId) continue; // defensive: a table Python profiled that Node didn't create a row for
 
       let ordinal = 0;
       for (const col of table.columns) {
+        const primaryKeyCandidate = primaryKeyCandidateByColumn.get(
+          `${table.tableName}\\u0000${col.columnName}`
+        );
         const column = await tx.datasetColumn.create({
           data: {
             tableId,
             columnName: col.columnName,
             ordinalPosition: ordinal++,
             inferredType: col.inferredType,
+            isPkCandidate: primaryKeyCandidate?.is_primary_key_candidate ?? false,
+            pkConfidence: primaryKeyCandidate?.confidence ?? null,
+            pkCandidateEvidence: primaryKeyCandidate,
           },
         });
         columnIdByTableAndName[`${table.tableName}\u0000${col.columnName}`] = column.id;
@@ -168,6 +182,9 @@ export async function persistProfilingOutcome(
             data: {
               columnId: column.id,
               nullCount: col.nullCount,
+              nonMissingCount: col.nonNullCount ?? 0,
+              emptyStringCount: col.emptyStringCount ?? 0,
+              whitespaceOnlyCount: col.whitespaceOnlyCount ?? 0,
               nullPercentage: col.nullPercentage,
               distinctCount: col.distinctCount,
               uniquenessRatio: col.uniquenessRatio,
