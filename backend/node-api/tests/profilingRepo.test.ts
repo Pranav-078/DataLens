@@ -175,6 +175,8 @@ describe("persistProfilingOutcome", () => {
         candidate_status: "primary_key_candidate",
         is_primary_key_candidate: true,
         is_reference_key_candidate: true,
+        is_small_lookup_candidate: false,
+        review_notes: [],
         confidence: 1,
         confidence_semantics: "heuristic_score_not_probability",
         inferred_type: "string",
