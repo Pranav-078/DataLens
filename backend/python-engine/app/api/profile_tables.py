@@ -155,7 +155,7 @@ def _remove_truly_empty_csv_records(csv_content: str) -> str:
     field_start = True
 
     for line in source:
-        if not in_quotes and line.rstrip("\\r\\n") == "":
+        if not in_quotes and line.rstrip(chr(13) + chr(10)) == "":
             continue
         filtered.write(line)
 
@@ -173,7 +173,7 @@ def _remove_truly_empty_csv_records(csv_content: str) -> str:
             elif char == '"' and field_start:
                 in_quotes = True
                 field_start = False
-            elif char in "\\r\\n":
+            elif char in (chr(13), chr(10)):
                 field_start = True
             else:
                 field_start = False
