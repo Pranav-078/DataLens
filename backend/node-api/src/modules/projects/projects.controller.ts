@@ -168,7 +168,11 @@ export async function getVersionRelationships(req: Request, res: Response) {
       confidence: r.confidence, confidenceBand: r.confidenceBand, status: r.status,
       valueOverlap: r.valueOverlap, orphanCount: r.orphanCount,
       orphanPercentage: r.orphanPercentage, orphanExamples: r.orphanExamples, evidence: r.evidence,
-      cardinality: "one-to-many",
+      cardinality: (r.evidence as Record<string, unknown> | null)?.relationship_shape === "one_to_one"
+        ? "one-to-one"
+        : (r.evidence as Record<string, unknown> | null)?.relationship_shape === "one_to_many"
+          ? "one-to-many"
+          : "unknown",
     })),
   });
 }
