@@ -172,7 +172,9 @@ export class CitationMarkerSanitizer {
   }
 
   finish(): string {
-    const tail = sanitizeCitationMarkers(this.pending, this.sourceCount);
+    const tail = this.pending.startsWith("[D")
+      ? "[unverified citation]"
+      : sanitizeCitationMarkers(this.pending, this.sourceCount);
     this.pending = "";
     return tail;
   }
