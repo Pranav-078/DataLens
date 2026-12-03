@@ -27,9 +27,10 @@ function customersCsv(): string {
 }
 
 function ordersCsv(): string {
+  const statuses = ["delivered", "shipped", "processing", "cancelled"];
   const rows = Array.from(
     { length: 40 },
-    (_, index) => `O${String(index).padStart(3, "0")},C${String(index % 25).padStart(3, "0")},delivered`
+    (_, index) => `O${String(index).padStart(3, "0")},C${String(index % 25).padStart(3, "0")},${statuses[index % statuses.length]}`
   );
   return "order_id,customer_id,status\n" + rows.join("\n") + "\n";
 }
