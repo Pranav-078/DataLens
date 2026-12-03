@@ -292,10 +292,11 @@ def _compute_containment_cached(
     child_counts: Counter[str],
     normalization_method: str = "exact_string",
 ) -> _ContainmentResult:
-    """Compute exact containment from cached distinct values and counts.
+    """Compute distinct-value containment using a collision-safe normalizer.
 
     Runtime is proportional to the child's distinct values, not its row
-    count. Counts preserve the original row-weighted orphan percentage.
+    count. Orphan counts remain row-weighted and orphan examples retain the
+    original, unmodified child values for investigation.
     """
     child_checked_count = sum(child_counts.values())
     if child_checked_count == 0:
