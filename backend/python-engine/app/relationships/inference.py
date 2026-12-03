@@ -131,8 +131,12 @@ class RelationshipCandidate:
 
 @dataclass(frozen=True)
 class _ContainmentResult:
+    # Distinct-value containment is used for relationship evidence/confidence.
+    # Orphan counts and rates remain row-weighted for data-quality reporting.
     containment: float
     child_checked_count: int
+    matched_distinct_count: int
+    orphan_distinct_count: int
     orphan_count: int
     orphan_percentage: float
     orphan_examples: list[str]
@@ -197,7 +201,9 @@ def _is_parent_candidate(profile: ColumnProfile) -> bool:
     if profile.null_percentage > MAX_PARENT_NULL_PCT:
         return False
     uniqueness_ratio = profile.unique_count / profile.non_null_count
-    if uniqueness_ratio < MIN_PARENT_UNIQUENESS:
+    # A candidate labelled as a unique parent key must be genuinely unique;
+    # a 99% threshold silently admits duplicate identifiers on large tables.
+    if uniqueness_ratio < 1.0:
         return False
     if profile.unique_count < MIN_PARENT_DISTINCT_COUNT:
         return False
@@ -230,17 +236,31 @@ def _compute_containment_cached(
     """
     child_checked_count = sum(child_counts.values())
     if child_checked_count == 0:
-        return _ContainmentResult(0.0, 0, 0, 0.0, [])
+        return _ContainmentResult(
+            containment=0.0,
+            child_checked_count=0,
+            matched_distinct_count=0,
+            orphan_distinct_count=0,
+            orphan_count=0,
+            orphan_percentage=0.0,
+            orphan_examples=[],
+        )
 
+    child_distinct_count = len(child_counts)
     orphan_values = [value for value in child_counts if value not in parent_values]
+    matched_distinct_count = child_distinct_count - len(orphan_values)
     orphan_count = sum(child_counts[value] for value in orphan_values)
-    containment = 1.0 - (orphan_count / child_checked_count)
+    # This is deliberately a distinct-value ratio, not a row-weighted ratio.
+    # Repeated references must not make a weak value-domain match look stronger.
+    containment = matched_distinct_count / child_distinct_count
     orphan_percentage = round(100.0 * orphan_count / child_checked_count, 3)
     orphan_examples = sorted(orphan_values)[:MAX_ORPHAN_EXAMPLES]
 
     return _ContainmentResult(
         containment=round(containment, 6),
         child_checked_count=child_checked_count,
+        matched_distinct_count=matched_distinct_count,
+        orphan_distinct_count=len(orphan_values),
         orphan_count=orphan_count,
         orphan_percentage=orphan_percentage,
         orphan_examples=orphan_examples,
@@ -386,8 +406,10 @@ def infer_relationships(
                         continue
                     child_counts = counts_for(child_table, child_column)
                     source_child_profile = source_profile_for(child_table, child_column)
-                    if source_child_profile.unique_count > parent_profile.unique_count * MAX_CHILD_TO_PARENT_DISTINCT_RATIO:
-                        continue
+                    # Do not reject a candidate merely because orphan values
+                    # increase child cardinality beyond the parent domain.
+                    # That would hide precisely the referential-integrity defect
+                    # this engine is intended to measure.
                     if source_child_profile.null_percentage > MAX_CHILD_NULL_PCT:
                         continue
 
@@ -466,7 +488,7 @@ def _evaluate_pair(
     child_table: str,
     child_column: str,
     child_profile: ColumnProfile,
-    parent_values: frozenset[str],
+    parent_values: AbstractSet[str] | Counter[str],
     child_counts: Counter[str],
 ) -> Optional[RelationshipCandidate]:
     # Stage 1 — cheap hard gates first, before touching any actual values.
@@ -509,6 +531,13 @@ def _evaluate_pair(
         "child_uniqueness": round(child_uniqueness, 6),
         "child_null_percentage": child_profile.null_percentage,
         "child_checked_count": containment_result.child_checked_count,
+        "matched_child_values": containment_result.matched_distinct_count,
+        "unmatched_distinct_child_values": containment_result.orphan_distinct_count,
+        "unmatched_child_rows": containment_result.orphan_count,
+        "child_non_null_count": containment_result.child_checked_count,
+        "child_null_count": child_profile.null_count,
+        "parent_row_count": parent_profile.non_null_count + parent_profile.null_count,
+        "parent_duplicate_key_count": sum(1 for count in parent_values.values() if count > 1),
         "relationship_shape": relationship_shape,
         "statistics_source": "full_source",
         "confidence_semantics": "heuristic_score_not_probability",
