@@ -19,6 +19,7 @@ import platform
 import statistics
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,7 @@ def build_report(
     rows_by_table = {name: len(frame) for name, frame in tables.items()}
     columns_by_table = {name: len(frame.columns) for name, frame in tables.items()}
 
+    current_bytes, peak_bytes = tracemalloc.get_traced_memory()
     return {
         "benchmark": "DataLens profiling and relationship inference",
         "dataset_directory": str(dataset_dir.resolve()),
@@ -129,6 +131,14 @@ def build_report(
         "configuration": {
             "repeat": repeat,
             "warmup_runs_excluded": warmup,
+        },
+        "memory": {
+            "python_traced_current_bytes": current_bytes,
+            "python_traced_peak_bytes": peak_bytes,
+            "measurement_scope": (
+                "Python-traced allocations only; this is not process RSS and may not "
+                "include all native NumPy/Pandas buffers."
+            ),
         },
         "timings_ms": {
             "csv_load_once": round(load_ms, 3),
@@ -187,8 +197,10 @@ def main() -> int:
     if args.warmup < 0:
         parser.error("--warmup cannot be negative")
 
+    tracemalloc.start()
     tables, load_ms = load_tables(args.dataset_dir)
     report = build_report(args.dataset_dir, tables, load_ms, args.repeat, args.warmup)
+    tracemalloc.stop()
     rendered = json.dumps(report, indent=2)
 
     if args.output is not None:
