@@ -1006,6 +1006,7 @@ class TestCompositeForeignKeyInference:
         assert relationship.evidence["child_partial_null_tuple_rows"] == 1
         assert relationship.evidence["unmatched_child_rows"] == 1
         assert relationship.orphan_count == 1
+        assert relationship.orphan_examples == ["R9 | P9"]
         assert relationship.value_overlap > 0.9
 
     def test_rejects_duplicate_composite_parent_tuples(self):
