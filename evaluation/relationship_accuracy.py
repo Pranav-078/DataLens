@@ -154,7 +154,7 @@ def main() -> int:
         for child_column in child_frame.columns
     }
     report = evaluate_relationship_sets(expected, actual, candidate_universe)
-    report["negative_class_denominator"] = (
+    report["foreign_key_negative_class_denominator"] = (
         "all directed cross-table column pairs in the supplied dataset"
     )
     report["many_to_many_metrics"] = evaluate_relationship_sets(
