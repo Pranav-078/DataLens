@@ -49,6 +49,19 @@ def test_benchmark_comparison_does_not_hide_relationship_output_changes():
     assert result["relationship_output"]["candidate_count"] == 0
 
 
+def test_benchmark_comparison_accepts_separate_memory_reports():
+    before = _report(profile_ms=100.0, peak_bytes=0, relationships=[])
+    after = _report(profile_ms=90.0, peak_bytes=0, relationships=[])
+    before_memory = {"memory": {"python_traced_peak_bytes": 2000}}
+    after_memory = {"memory": {"python_traced_peak_bytes": 1500}}
+
+    result = compare(before, after, before_memory, after_memory)
+
+    assert result["python_traced_peak_memory"]["baseline_bytes"] == 2000
+    assert result["python_traced_peak_memory"]["candidate_bytes"] == 1500
+    assert result["python_traced_peak_memory"]["change_percent"] == -25.0
+
+
 def test_delta_percent_handles_missing_and_zero_baselines():
     assert delta_percent(0, 10) is None
     assert delta_percent(None, 10) is None
