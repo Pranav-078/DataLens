@@ -291,6 +291,7 @@ def _compute_containment_cached(
     parent_values: AbstractSet[str] | Counter[str],
     child_counts: Counter[str],
     normalization_method: str = "exact_string",
+    normalized_parent_values: AbstractSet[str] | Counter[str] | None = None,
 ) -> _ContainmentResult:
     """Compute distinct-value containment using a collision-safe normalizer.
 
@@ -311,9 +312,12 @@ def _compute_containment_cached(
         )
 
     child_distinct_count = len(child_counts)
-    normalized_parent_values = {
-        _normalize_identifier(value, normalization_method) for value in parent_values
-    }
+    if normalized_parent_values is None:
+        normalized_parent_values = (
+            parent_values
+            if normalization_method == "exact_string"
+            else {_normalize_identifier(value, normalization_method) for value in parent_values}
+        )
     orphan_values = [
         value for value in child_counts
         if _normalize_identifier(value, normalization_method) not in normalized_parent_values
@@ -682,6 +686,8 @@ def infer_relationships(
         return value_counts_cache[key]
 
     source_profiles_cache: dict[tuple[str, str], ColumnProfile] = {}
+    normalized_parent_cache: dict[tuple[str, str, str], AbstractSet[str]] = {}
+    normalized_child_cache: dict[tuple[str, str, str], tuple[int, int]] = {}
 
     def source_profile_for(table_name: str, column_name: str) -> ColumnProfile:
         """Return exact source statistics, materialized only once per column."""
@@ -770,6 +776,8 @@ def infer_relationships(
                         child_table, child_column, source_child_profile,
                         parent_value_counts[(parent_table, parent_column)],
                         child_counts,
+                        normalized_parent_cache,
+                        normalized_child_cache,
                     )
                 except Exception:
                     candidate_pair_errors += 1
@@ -867,23 +875,29 @@ def _evaluate_pair(
     child_profile: ColumnProfile,
     parent_values: AbstractSet[str] | Counter[str],
     child_counts: Counter[str],
+    normalized_parent_cache: dict[tuple[str, str, str], AbstractSet[str]] | None = None,
+    normalized_child_cache: dict[tuple[str, str, str], tuple[int, int]] | None = None,
 ) -> Optional[RelationshipCandidate]:
     name_sim = name_similarity(parent_table, parent_column, child_table, child_column)
     type_score = type_exactness(parent_profile.inferred_type, child_profile.inferred_type)
     child_missing_percentage = _missing_percentage(child_profile)
     null_rate_score = 1.0 - (child_missing_percentage / 100.0)
-    raw_containment = _compute_containment_cached(parent_values, child_counts, "exact_string")
+    # Exact matching reuses the Counter's O(1) key membership instead of
+    # allocating a new set for every parent/child pair.
+    raw_containment = _compute_containment_cached(
+        parent_values, child_counts, "exact_string", parent_values
+    )
 
     # Formatting normalization is deliberately conservative. Parent keys
     # must remain unique after the selected transformation; otherwise values
-    # such as "A" and " a " would collapse and create a false key.
+    # such as "A" and " a " would collapse and create a false key. Cache each
+    # normalized parent column across its child candidates.
     normalization_penalties = {
         "exact_string": 0.0,
         "trim_whitespace": 0.03,
         "trim_whitespace_casefold": 0.08,
     }
-    best: tuple[float, float, str, _ContainmentResult, int] | None = None
-    parent_raw_values = list(parent_values)
+    best: tuple[float, float, str, _ContainmentResult] | None = None
     normalization_methods = ["exact_string"]
     if raw_containment.containment < 1.0:
         normalization_methods.append("trim_whitespace")
@@ -892,21 +906,30 @@ def _evaluate_pair(
 
     for method in normalization_methods:
         penalty = normalization_penalties[method]
-        normalized_parent = [_normalize_identifier(value, method) for value in parent_raw_values]
-        if len(set(normalized_parent)) != len(normalized_parent):
+        if method == "exact_string":
+            normalized_parent = parent_values
+        else:
+            parent_cache_key = (parent_table, parent_column, method)
+            if normalized_parent_cache is not None and parent_cache_key in normalized_parent_cache:
+                normalized_parent = normalized_parent_cache[parent_cache_key]
+            else:
+                normalized_parent = frozenset(
+                    _normalize_identifier(value, method) for value in parent_values
+                )
+                if normalized_parent_cache is not None:
+                    normalized_parent_cache[parent_cache_key] = normalized_parent
+        if len(normalized_parent) != len(parent_values):
             continue
 
         containment_result = (
             raw_containment if method == "exact_string"
-            else _compute_containment_cached(parent_values, child_counts, method)
+            else _compute_containment_cached(
+                parent_values, child_counts, method, normalized_parent
+            )
         )
         if containment_result.containment < MIN_CONTAINMENT:
             continue
 
-        normalized_child_values = {
-            _normalize_identifier(value, method) for value in child_counts
-        }
-        child_normalization_collisions = len(child_counts) - len(normalized_child_values)
         confidence = round(
             CONFIDENCE_WEIGHT_CONTAINMENT * containment_result.containment
             + CONFIDENCE_WEIGHT_NAME_SIMILARITY * name_sim
@@ -930,17 +953,25 @@ def _evaluate_pair(
                 confidence,
                 method,
                 containment_result,
-                child_normalization_collisions,
             )
 
     if best is None:
         return None
 
-    _, confidence, normalization_method, containment_result, child_normalization_collisions = best
+    _, confidence, normalization_method, containment_result = best
     normalization_penalty = normalization_penalties[normalization_method]
-    normalized_child_distinct_count = len({
-        _normalize_identifier(value, normalization_method) for value in child_counts
-    })
+    child_cache_key = (child_table, child_column, normalization_method)
+    if normalized_child_cache is not None and child_cache_key in normalized_child_cache:
+        normalized_child_distinct_count, child_normalization_collisions = normalized_child_cache[child_cache_key]
+    else:
+        normalized_child_distinct_count = len({
+            _normalize_identifier(value, normalization_method) for value in child_counts
+        })
+        child_normalization_collisions = len(child_counts) - normalized_child_distinct_count
+        if normalized_child_cache is not None:
+            normalized_child_cache[child_cache_key] = (
+                normalized_child_distinct_count, child_normalization_collisions
+            )
     child_uniqueness = (
         normalized_child_distinct_count / child_profile.non_null_count
         if child_profile.non_null_count else 0.0
