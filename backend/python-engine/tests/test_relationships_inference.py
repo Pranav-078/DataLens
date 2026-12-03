@@ -1014,9 +1014,11 @@ class TestCompositeForeignKeyInference:
             "period_code": [f"P{i // 5}" for i in range(30)],
         })
         parent.loc[29, ["region_code", "period_code"]] = ["R0", "P0"]
+        # Repeated child tuples ensure neither side qualifies as a unique
+        # composite parent after the duplicate is introduced above.
         child = pd.DataFrame({
             "region_code": [f"R{i % 5}" for i in range(30)],
-            "period_code": [f"P{i // 5}" for i in range(30)],
+            "period_code": [f"P{i // 10}" for i in range(30)],
         })
         tables = {"region_periods": parent, "sales": child}
         result = profile(tables)
