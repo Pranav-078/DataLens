@@ -80,6 +80,7 @@ export async function getTables(req: Request, res: Response) {
 
   res.status(200).json({
     versionId,
+    profileMode: version.profileMode ?? "full",
     tables: tables.map((t) => ({
       id: t.id,
       tableName: t.tableName,
@@ -169,6 +170,7 @@ export async function getIssues(req: Request, res: Response) {
 // GET /projects/:projectId/versions/:versionId/relationships
 export async function getVersionRelationships(req: Request, res: Response) {
   const { projectId, versionId } = req.params as { projectId: string; versionId: string };
+  const version = await getVersionScopedToProject(db, projectId, versionId);
   const relationships = await getRelationships(db, projectId, versionId);
   const tables = await getTablesWithColumns(db, projectId, versionId);
   const manyToManyById = new Map<string, Record<string, unknown>>();
