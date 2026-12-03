@@ -139,6 +139,8 @@ class RelationshipPayload(BaseModel):
     parent_column: str
     child_table: str
     child_column: str
+    parent_columns: list[str] = Field(default_factory=list)
+    child_columns: list[str] = Field(default_factory=list)
     confidence: float
     confidence_band: str
     status: str
@@ -382,6 +384,8 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
                 parent_column=r.parent_column,
                 child_table=r.child_table,
                 child_column=r.child_column,
+                parent_columns=list(r.parent_columns or (r.parent_column,)),
+                child_columns=list(r.child_columns or (r.child_column,)),
                 confidence=r.confidence,
                 confidence_band=r.confidence_band,
                 status="inferred",
@@ -449,6 +453,8 @@ def post_profile_relationships(payload: ProfileRelationshipsRequest) -> ProfileR
                 parent_column=r.parent_column,
                 child_table=r.child_table,
                 child_column=r.child_column,
+                parent_columns=list(r.parent_columns or (r.parent_column,)),
+                child_columns=list(r.child_columns or (r.child_column,)),
                 confidence=r.confidence,
                 confidence_band=r.confidence_band,
                 status="inferred",
