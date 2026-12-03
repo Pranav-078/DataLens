@@ -460,6 +460,19 @@ class TestPrimaryKeyCandidateDiagnostics:
         assert candidate["empty_string_count"] == 1
         assert "nullable_unique_reference_key_not_a_strict_primary_key" in candidate["rejection_reasons"]
 
+    def test_unique_parent_key_above_ten_percent_missing_is_rejected(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        values = [f"C{i:03d}" for i in range(27)] + [""] * 4
+        tables = {"customers": pd.DataFrame({"customer_id": values})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
+
+        assert candidate["candidate_status"] == "rejected"
+        assert candidate["is_reference_key_candidate"] is False
+        assert candidate["missing_percentage"] > 10.0
+        assert "missing_key_rate_exceeds_10_percent" in candidate["rejection_reasons"]
+
     def test_small_unique_tables_are_reported_as_insufficient_evidence(self):
         from app.relationships.inference import analyze_primary_key_candidates
 
