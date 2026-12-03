@@ -29,9 +29,9 @@ describe("imageProfilerClient response-body timeout", () => {
     const { profileImageArchive } = await import("../src/modules/images/imageProfilerClient.js");
 
     const pending = profileImageArchive(Buffer.from("PK"), "images.zip");
+    const assertion = expect(pending).rejects.toMatchObject({ code: ErrorCode.PROFILER_TIMEOUT });
     await vi.advanceTimersByTimeAsync(300_000);
-
-    await expect(pending).rejects.toMatchObject({ code: ErrorCode.PROFILER_TIMEOUT });
+    await assertion;
   });
 
   it("keeps the timeout active while downloading the cleaned ZIP body", async () => {
@@ -44,8 +44,8 @@ describe("imageProfilerClient response-body timeout", () => {
     const { cleanImageArchive } = await import("../src/modules/images/imageProfilerClient.js");
 
     const pending = cleanImageArchive(Buffer.from("PK"), "images.zip", ["duplicate.png"]);
+    const assertion = expect(pending).rejects.toMatchObject({ code: ErrorCode.PROFILER_TIMEOUT });
     await vi.advanceTimersByTimeAsync(300_000);
-
-    await expect(pending).rejects.toMatchObject({ code: ErrorCode.PROFILER_TIMEOUT });
+    await assertion;
   });
 });
