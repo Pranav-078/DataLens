@@ -33,6 +33,7 @@ export interface ProcessUploadResult {
   findingCount: number;
   issueCount: number;
   relationshipCount: number;
+  primaryKeyCandidateCount: number;
   profileMode: "fast" | "full";
   sampleSizePerTable: number | null;
 }
@@ -112,6 +113,7 @@ export async function processUpload(
       tableProfiles: profilingResult.tables,
       aggregatedIssues,
       relationships: profilingResult.relationships,
+      primaryKeyCandidates: profilingResult.primaryKeyCandidates ?? [],
     });
 
     return {
@@ -124,6 +126,7 @@ export async function processUpload(
       findingCount: profilingResult.findingCount,
       issueCount: aggregatedIssues.length,
       relationshipCount: profilingResult.relationships.length,
+      primaryKeyCandidateCount: (profilingResult.primaryKeyCandidates ?? []).length,
       profileMode: profilingResult.profileMode ?? profileMode,
       sampleSizePerTable: profilingResult.sampleSizePerTable ?? null,
     };
