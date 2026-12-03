@@ -33,6 +33,7 @@ class ColumnProfile:
     null_count: int
     null_percentage: float
     empty_string_count: int
+    whitespace_only_count: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
