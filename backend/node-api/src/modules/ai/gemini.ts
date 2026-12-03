@@ -28,7 +28,7 @@ export async function embedText(text: string, taskType: "RETRIEVAL_DOCUMENT" | "
     outputDimensionality: 1536,
   });
   const values = result?.embedding?.values;
-  if (!Array.isArray(values) || values.length !== 1536 || !values.every((v: unknown) => typeof v === "number")) {
+  if (!Array.isArray(values) || values.length !== 1536 || !values.every((v: unknown) => typeof v === "number" && Number.isFinite(v))) {
     throw new Error("Gemini returned an invalid embedding vector.");
   }
   return values as number[];
