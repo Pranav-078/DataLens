@@ -44,6 +44,8 @@ export interface ColumnProfileSummary {
   nullPercentage: number;
   distinctCount: number;
   uniquenessRatio: number | null;
+  emptyStringCount?: number;
+  whitespaceOnlyCount?: number;
 }
 
 export interface TableProfileSummary {
@@ -138,7 +140,9 @@ function isColumnProfileSummary(value: unknown): value is ColumnProfileSummary {
     typeof v.nullCount === "number" &&
     typeof v.nullPercentage === "number" &&
     typeof v.distinctCount === "number" &&
-    (v.uniquenessRatio === null || typeof v.uniquenessRatio === "number")
+    (v.uniquenessRatio === null || typeof v.uniquenessRatio === "number") &&
+    (v.emptyStringCount === undefined || typeof v.emptyStringCount === "number") &&
+    (v.whitespaceOnlyCount === undefined || typeof v.whitespaceOnlyCount === "number")
   );
 }
 
