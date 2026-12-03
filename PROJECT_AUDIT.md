@@ -98,7 +98,8 @@ This verifies that the configured CI jobs passed on that commit. It does not pro
 
 ## 8. Open verification items
 
-- [ ] Run exact Python, Node, frontend and integration test suites in a fresh local checkout.
+- [x] GitHub Actions PR run 47192743156 completed successfully for Python profiler tests, Node API build/tests/lint, React production build, and production Compose validation/image builds/smoke tests. The Python lockfile refresh job was skipped for the pull_request event.
+- [ ] Run exact Python, Node, frontend and integration test suites in a fresh local checkout after the latest follow-up commits.
 - [ ] Capture current CI job test counts and skipped tests, not just workflow conclusion.
 - [ ] Run labeled benchmark and report precision, recall, F1, FP and FN by fixture class.
 - [ ] Run representative large multi-table dataset benchmark and record memory where feasible.
