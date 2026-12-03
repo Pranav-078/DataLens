@@ -341,6 +341,60 @@ class TestNormalizeToken:
         assert _normalize_token("id") != ""
 
 
+class TestManyToManyBridgeDetection:
+    @staticmethod
+    def _bridge_tables():
+        authors = pd.DataFrame({"author_id": [f"A{i:03d}" for i in range(30)]})
+        books = pd.DataFrame({"book_id": [f"B{i:03d}" for i in range(20)]})
+        bridge = pd.DataFrame({
+            "author_id": [f"A{i % 30:03d}" for i in range(60)],
+            "book_id": [f"B{i % 20:03d}" for i in range(60)],
+        })
+        return {"authors": authors, "books": books, "author_books": bridge}
+
+    def test_detects_many_to_many_only_through_a_complete_unique_bridge(self):
+        from app.relationships.inference import infer_many_to_many_relationships
+
+        tables = self._bridge_tables()
+        profiles = profile(tables)
+        edges = infer_relationships(tables, profiles.tables)
+        groups = infer_many_to_many_relationships(tables, edges)
+
+        assert len(edges) == 2
+        assert len(groups) == 1
+        group = groups[0]
+        assert group["relationship_type"] == "many_to_many"
+        assert group["bridge_table"] == "author_books"
+        assert group["complete_pair_rows"] == 60
+        assert group["distinct_pair_count"] == 60
+        assert group["pair_uniqueness_percentage"] == 100.0
+        assert group["pair_coverage_percentage"] == 100.0
+        assert all(edge.evidence["many_to_many_groups"] == groups for edge in edges)
+
+    def test_does_not_label_duplicate_bridge_pairs_as_valid_many_to_many(self):
+        from app.relationships.inference import infer_many_to_many_relationships
+
+        tables = self._bridge_tables()
+        tables["author_books"] = pd.concat(
+            [tables["author_books"], tables["author_books"].iloc[[0]]],
+            ignore_index=True,
+        )
+        profiles = profile(tables)
+        edges = infer_relationships(tables, profiles.tables)
+
+        assert infer_many_to_many_relationships(tables, edges) == []
+
+    def test_does_not_label_incomplete_bridge_keys_as_many_to_many(self):
+        from app.relationships.inference import infer_many_to_many_relationships
+
+        tables = self._bridge_tables()
+        tables["author_books"].loc[:10, "book_id"] = ""
+        profiles = profile(tables)
+        edges = infer_relationships(tables, profiles.tables)
+
+        assert infer_many_to_many_relationships(tables, edges) == []
+
+
 class TestVectorizedValueCounts:
     def test_frequency_counts_preserve_identifier_text_and_exclude_missing_tokens(self):
         from app.relationships.inference import _count_non_missing_values
