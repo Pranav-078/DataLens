@@ -24,7 +24,7 @@ beforeEach(() => {
 /** Seeds one project with one version, two tables (with columns + stats),
  * one issue, one relationship, and a computed score. Returns every id a
  * test might need, so individual tests stay short. */
-async function seedFullVersion() {
+async function seedFullVersion(relationshipShape = "one_to_many") {
   const project = await db.project.create({ data: { name: "Acme" } });
   const version = await db.datasetVersion.create({
     data: { projectId: project.id, versionNumber: 1, status: "ready" },
@@ -70,7 +70,7 @@ async function seedFullVersion() {
       parentTableId: customersTable.id, parentColumnId: idColumn.id,
       childTableId: ordersTable.id, childColumnId: (await db.datasetColumn.findMany({ where: { tableId: { in: [ordersTable.id] } } }))[0]!.id,
       confidence: 0.96, confidenceBand: "high", status: "inferred",
-      valueOverlap: 0.98, orphanCount: 2, orphanPercentage: 5, orphanExamples: ["BAD1"], evidence: {},
+      valueOverlap: 0.98, orphanCount: 2, orphanPercentage: 5, orphanExamples: ["BAD1"], evidence: { relationship_shape: relationshipShape },
     },
   });
 
@@ -260,6 +260,29 @@ describe("GET /projects/:projectId/versions/:versionId/relationships", () => {
     const otherProject = await db.project.create({ data: { name: "Other" } });
     const res = await request(app).get(`/projects/${otherProject.id}/versions/${version.id}/relationships`);
     expect(res.status).toBe(404);
+  });
+});
+
+describe("GET /projects/:projectId/versions/:versionId/relationships cardinality", () => {
+  it("returns one-to-many when child keys repeat", async () => {
+    const { project, version } = await seedFullVersion("one_to_many");
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+    expect(res.status).toBe(200);
+    expect(res.body.relationships[0]?.cardinality).toBe("one-to-many");
+  });
+
+  it("returns one-to-one when child keys are unique", async () => {
+    const { project, version } = await seedFullVersion("one_to_one");
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+    expect(res.status).toBe(200);
+    expect(res.body.relationships[0]?.cardinality).toBe("one-to-one");
+  });
+
+  it("does not invent a cardinality when the stored evidence is missing", async () => {
+    const { project, version } = await seedFullVersion(null);
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+    expect(res.status).toBe(200);
+    expect(res.body.relationships[0]?.cardinality).toBe("unknown");
   });
 });
 
