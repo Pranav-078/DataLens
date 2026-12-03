@@ -64,7 +64,20 @@ The scoring module documents that non-referential dimensions average issue-level
 
 The weights (completeness 0.25, validity 0.25, referential integrity 0.20, uniqueness 0.20, consistency 0.10) and severity caps (critical 60, high 80) are explicit policy choices. Their empirical validity and sensitivity should be evaluated with labeled quality fixtures before presenting the overall score as a universal measure.
 
-## 5. CI evidence at audit time
+## 5. Upload pipeline, API limits and recovery review
+
+Source review of `upload.controller.ts`, `uploadRequestGuard.ts`, `uploadProfilingService.ts`, `writeUploadedFiles.ts`, `profilerClient.ts` and `config.ts` confirms:
+
+- Multer buffers CSV uploads in memory. Defaults are 50 MiB per file, 10 files, and 100 MiB aggregate multipart body; a process-local guard allows one CSV upload at a time per API process.
+- The process-local upload guard is not a distributed semaphore. Multiple API replicas can each accept an upload concurrently; production capacity must account for that.
+- CSV content is then serialized into a JSON request to the Python profiler. This can create additional in-memory copies, so the configured body limit is not equivalent to peak process memory.
+- The profiler timeout is configurable and defaults to 5 seconds. The API client previously cleared its abort timer immediately after response headers arrived, leaving JSON body consumption unbounded. The audit branch now retains the timer through body parsing and maps an abort during parsing to the existing timeout error; a stalled-body regression test has been added.
+- The upload pipeline writes raw files before creating table rows and before profiling. If a later step fails, the version/job is marked failed, but the inspected storage writer has no explicit rollback/cleanup for a partially written batch. Determine whether failed-version raw files are intentionally retained for retry/diagnostics; add a tested cleanup or retention policy before changing this lifecycle.
+- The 5-second default may be too short for large datasets and should be evaluated with representative upload/profiling benchmarks before changing the default.
+
+These are source-review findings and design risks; no peak-memory or large-upload benchmark was run in this session.
+
+## 6. CI evidence at audit time
 
 The latest observed main push workflow was run **47188273196**, on commit `f17d00b515e1e53d264bc547695cab6feea7ee02`, created 2026-12-03 19:44 UTC.
 
@@ -77,14 +90,14 @@ All five jobs completed successfully:
 
 This verifies that the configured CI jobs passed on that commit. It does not prove a clean Windows clone, external production deployment, real-world relationship accuracy, or capacity at the intended upload limits.
 
-## 6. Setup/documentation gaps
+## 7. Setup/documentation gaps
 
 - The root README's quick-start uses `cp .env.example .env`, while the Makefile uses POSIX-style `.venv/bin/python` paths. The requested Windows PowerShell clean-clone instructions need explicit verification and documentation.
 - The README says Node API requires Node >=24 <25; verify the user's local Node runtime before promising a local start.
 - Docker Desktop/Compose is the documented route for PostgreSQL and backend services; direct host execution requires additional environment/database setup.
 - Production deployment docs explicitly require real HTTPS ingress, secrets, off-host encrypted backups/retention, target-host restore drills and capacity tests. These remain operator tasks, not completed by this audit.
 
-## 7. Prioritized implementation plan
+## 8. Prioritized implementation plan
 
 1. Add durable project progress tracking and keep this audit linked to evidence.
 2. Improve relationship inference observability: replace silent broad exception swallowing with structured logs/counters and regression tests.
@@ -96,7 +109,7 @@ This verifies that the configured CI jobs passed on that commit. It does not pro
 8. Complete Windows PowerShell clean-clone instructions and validate against a clean environment.
 9. Review auth, upload, storage, database, RAG and production security boundaries; record unresolved production requirements.
 
-## 8. Open verification items
+## 9. Open verification items
 
 - [x] GitHub Actions PR run 47192743156 completed successfully for Python profiler tests, Node API build/tests/lint, React production build, and production Compose validation/image builds/smoke tests. The Python lockfile refresh job was skipped for the pull_request event.
 - [ ] Run exact Python, Node, frontend and integration test suites in a fresh local checkout after the latest follow-up commits, including the profiler response-body timeout regression.
