@@ -458,31 +458,32 @@ def infer_many_to_many_relationships(
         if frame is None or len(edges) < 2 or len(frame) == 0:
             continue
 
+        bridge_column_cache: dict[tuple[str, str], tuple[list[Any], list[bool]]] = {}
+
+        def get_bridge_column_values(
+            column_name: str,
+            normalization_method: str,
+        ) -> tuple[list[Any], list[bool]]:
+            cache_key = (column_name, normalization_method)
+            cached = bridge_column_cache.get(cache_key)
+            if cached is not None:
+                return cached
+
+            raw_values = frame[column_name].astype("string")
+            normalized_values = raw_values
+            if normalization_method in {"trim_whitespace", "trim_whitespace_casefold"}:
+                normalized_values = normalized_values.str.strip()
+            if normalization_method == "trim_whitespace_casefold":
+                normalized_values = normalized_values.str.casefold()
+            non_missing = _non_missing_mask(raw_values).to_numpy(dtype=bool).tolist()
+            cached = (normalized_values.tolist(), non_missing)
+            bridge_column_cache[cache_key] = cached
+            return cached
+
         for left, right in combinations(
             sorted(edges, key=lambda edge: (edge.parent_table, edge.parent_column, edge.child_column)),
             2,
         ):
-            bridge_column_cache: dict[tuple[str, str], tuple[list[Any], list[bool]]] = {}
-
-            def get_bridge_column_values(
-                column_name: str,
-                normalization_method: str,
-            ) -> tuple[list[Any], list[bool]]:
-                cache_key = (column_name, normalization_method)
-                cached = bridge_column_cache.get(cache_key)
-                if cached is not None:
-                    return cached
-
-                raw_values = frame[column_name].astype("string")
-                normalized_values = raw_values
-                if normalization_method in {"trim_whitespace", "trim_whitespace_casefold"}:
-                    normalized_values = normalized_values.str.strip()
-                if normalization_method == "trim_whitespace_casefold":
-                    normalized_values = normalized_values.str.casefold()
-                non_missing = _non_missing_mask(raw_values).to_numpy(dtype=bool).tolist()
-                cached = (normalized_values.tolist(), non_missing)
-                bridge_column_cache[cache_key] = cached
-                return cached
             if left.parent_table == right.parent_table:
                 continue
             if left.value_overlap < MIN_BRIDGE_CONTAINMENT or right.value_overlap < MIN_BRIDGE_CONTAINMENT:
