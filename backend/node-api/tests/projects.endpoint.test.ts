@@ -294,8 +294,9 @@ describe("PATCH /projects/:projectId/versions/:versionId/relationships/:relation
       .send({ status: "confirmed" });
 
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ relationshipId: relationship.id, status: "confirmed" });
+    expect(res.body).toMatchObject({ relationshipId: relationship.id, status: "confirmed", qualityScoreRefreshed: true });
     expect(db._fake.relationships[0]?.status).toBe("confirmed");
+    expect(db._fake.qualityScores[0]?.referentialIntegrity).toBe(95);
   });
 
   it("persists rejection without deleting the inferred evidence", async () => {
@@ -307,6 +308,7 @@ describe("PATCH /projects/:projectId/versions/:versionId/relationships/:relation
     expect(res.status).toBe(200);
     expect(db._fake.relationships).toHaveLength(1);
     expect(db._fake.relationships[0]?.status).toBe("rejected");
+    expect(db._fake.qualityScores[0]?.referentialIntegrity).toBeNull();
   });
 
   it("rejects unsupported status values", async () => {
