@@ -489,7 +489,12 @@ def _evaluate_pair(
         child_profile.unique_count / child_profile.non_null_count
         if child_profile.non_null_count else 0.0
     )
-    relationship_shape = "one_to_one" if child_uniqueness >= MIN_PARENT_UNIQUENESS else "one_to_many"
+    relationship_shape = (
+        "one_to_one"
+        if child_profile.non_null_count > 0
+        and child_profile.unique_count == child_profile.non_null_count
+        else "one_to_many"
+    )
 
     evidence = {
         "parent_uniqueness": round(parent_profile.unique_count / parent_profile.non_null_count, 6),
