@@ -393,6 +393,111 @@ export async function replaceVersionRelationships(
 }
 
 /**
+ * Saves a human relationship review and refreshes the version quality score
+ * in one transaction. A rejected candidate is excluded from referential
+ * integrity scoring; a confirmed candidate remains included.
+ */
+export async function updateRelationshipReviewAndScore(
+  db: ProfilingDb,
+  params: { versionId: string; relationshipId: string; status: "confirmed" | "rejected" }
+): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    const updated = await tx.inferredRelationship.updateMany({
+      where: { id: params.relationshipId, versionId: params.versionId },
+      data: { status: params.status },
+    });
+    if (updated.count === 0) return false;
+
+    const tables = await tx.datasetTable.findMany({ where: { versionId: params.versionId } });
+    const tableNameById = new Map(tables.map((table) => [table.id, table.tableName]));
+    const tableIds = tables.map((table) => table.id);
+    const columns = tableIds.length
+      ? await tx.datasetColumn.findMany({ where: { tableId: { in: tableIds } } })
+      : [];
+    const columnNameById = new Map(columns.map((column) => [column.id, column.columnName]));
+
+    const [relationshipRows, issueCount] = await Promise.all([
+      tx.inferredRelationship.findMany({ where: { versionId: params.versionId } }),
+      tx.qualityIssue.count({ where: { versionId: params.versionId } }),
+    ]);
+    const issueRows = issueCount > 0
+      ? await tx.qualityIssue.findMany({
+          where: { versionId: params.versionId },
+          skip: 0,
+          take: issueCount,
+          orderBy: { createdAt: "desc" },
+        })
+      : [];
+
+    const issues: AggregatedQualityIssue[] = issueRows.map((issue) => ({
+      tableName: issue.tableId ? tableNameById.get(issue.tableId) ?? "" : "",
+      columnName: issue.columnId ? columnNameById.get(issue.columnId) ?? null : null,
+      issueType: issue.issueType,
+      dimension: issue.dimension,
+      severity: issue.severity as AggregatedQualityIssue["severity"],
+      title: issue.title,
+      description: issue.description,
+      affectedRows: issue.affectedRows,
+      totalRows: issue.totalRows,
+      affectedPercentage: issue.affectedPercentage,
+      examples: issue.examples,
+      evidence: issue.evidence,
+      fingerprint: issue.fingerprint,
+    }));
+
+    const relationships: ProfileRelationship[] = relationshipRows.map((rel) => {
+      const parentTable = tableNameById.get(rel.parentTableId);
+      const childTable = tableNameById.get(rel.childTableId);
+      const parentColumn = columnNameById.get(rel.parentColumnId);
+      const childColumn = columnNameById.get(rel.childColumnId);
+      if (!parentTable || !childTable || !parentColumn || !childColumn) {
+        throw new Error("Cannot refresh quality score: relationship metadata is incomplete.");
+      }
+      return {
+        parent_table: parentTable,
+        parent_column: parentColumn,
+        child_table: childTable,
+        child_column: childColumn,
+        confidence: Number(rel.confidence),
+        confidence_band: rel.confidenceBand,
+        status: rel.status,
+        value_overlap: Number(rel.valueOverlap),
+        orphan_count: rel.orphanCount,
+        orphan_percentage: Number(rel.orphanPercentage),
+        orphan_examples: rel.orphanExamples,
+        evidence: rel.evidence,
+      };
+    });
+
+    const score = computeQualityScore(issues, relationships);
+    const scoreData = {
+      overallScore: score.overallScore,
+      completeness: score.completeness,
+      uniqueness: score.uniqueness,
+      validity: score.validity,
+      consistency: score.consistency,
+      referentialIntegrity: score.referentialIntegrity,
+      applicableDimensions: score.applicableDimensions,
+      weightsUsed: score.weightsUsed,
+      capApplied: score.capApplied,
+      capReason: score.capReason,
+      calculationBreakdown: score.calculationBreakdown,
+      criticalCount: score.criticalCount,
+      highCount: score.highCount,
+      mediumCount: score.mediumCount,
+      lowCount: score.lowCount,
+    };
+    const existingScore = await tx.qualityScore.findUnique({ where: { versionId: params.versionId } });
+    if (existingScore) {
+      await tx.qualityScore.update({ where: { versionId: params.versionId }, data: scoreData });
+    } else {
+      await tx.qualityScore.create({ data: { versionId: params.versionId, ...scoreData } });
+    }
+    return true;
+  });
+}
+
+/**
  * Marks a version/job as failed. Called from the service's catch block
  * after something in the pipeline threw — deliberately its own small
  * transaction (version + job move to failed together), separate from
