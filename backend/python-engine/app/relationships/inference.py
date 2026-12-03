@@ -90,6 +90,19 @@ MIN_PARENT_UNIQUENESS = 1.0
 MAX_PARENT_NULL_PCT = 10.0
 MIN_PARENT_DISTINCT_COUNT = 20
 MIN_SMALL_LOOKUP_DISTINCT_COUNT = 3
+MIN_RELATIONSHIP_NAME_SIMILARITY = 0.30
+_IDENTIFIER_SUFFIXES = ("identifier", "reference", "number", "uuid", "code", "key", "ref", "id", "no")
+_NAME_SYNONYM_GROUPS = (
+    frozenset({"customer", "client"}),
+    frozenset({"product", "item"}),
+    frozenset({"user", "member"}),
+    frozenset({"order", "purchase"}),
+    frozenset({"supplier", "vendor"}),
+    frozenset({"employee", "staff"}),
+    frozenset({"department", "dept"}),
+    frozenset({"region", "territory"}),
+    frozenset({"address", "location"}),
+)
 MIN_SMALL_LOOKUP_CHILD_ROWS = 20
 MAX_SMALL_LOOKUP_CONFIDENCE = 0.64
 # Date values are safe key candidates only when both sides infer as dates
@@ -166,22 +179,46 @@ def _normalize_token(column_name: str) -> str:
     return stripped or token  # never return an empty string
 
 
+def _identifier_name_core(value: str) -> str:
+    normalized = _normalize_token(value)
+    for suffix in _IDENTIFIER_SUFFIXES:
+        if normalized.endswith(suffix) and len(normalized) > len(suffix) + 2:
+            return normalized[: -len(suffix)]
+    return normalized
+
+
 def name_similarity(parent_table: str, parent_column: str, child_table: str, child_column: str) -> float:
-    """Returns a 0.0-1.0 score. Pure, deterministic, no I/O."""
+    """Return a deterministic name-semantic score without treating generic
+    suffixes such as id/code/ref as meaningful overlap.
+    """
     parent_norm = _normalize_token(parent_column)
     child_norm = _normalize_token(child_column)
-
     if parent_norm == child_norm:
         return 1.0
 
-    parent_table_singular = parent_table.rstrip("sS")
-    if child_norm == parent_table_singular.lower():
+    parent_core = _identifier_name_core(parent_column)
+    child_core = _identifier_name_core(child_column)
+    if parent_core and parent_core == child_core:
         return 0.9
 
-    if len(parent_norm) >= 4 and (parent_norm in child_norm or child_norm in parent_norm):
+    parent_table_core = _identifier_name_core(parent_table.rstrip("sS"))
+    if parent_table_core and (
+        child_core == parent_table_core or parent_table_core in child_core
+    ):
+        return 0.9
+
+    if parent_core and child_core and any(
+        parent_core in group and child_core in group
+        for group in _NAME_SYNONYM_GROUPS
+    ):
+        return 0.85
+
+    if parent_core and child_core and len(parent_core) >= 4 and (
+        parent_core in child_core or child_core in parent_core
+    ):
         return 0.7
 
-    return SequenceMatcher(None, parent_norm, child_norm).ratio()
+    return SequenceMatcher(None, parent_core or parent_norm, child_core or child_norm).ratio()
 
 
 def type_exactness(parent_type: str, child_type: str) -> float:
@@ -804,6 +841,9 @@ def infer_relationships(
     parent_candidate_errors = 0
     candidate_pair_errors = 0
     all_table_names = set(profiles_by_table)
+    potential_children_by_parent: dict[
+        tuple[str, str], list[tuple[str, str, ColumnProfile, float]]
+    ] = {}
     for table_name, columns in profiles_by_table.items():
         for column_name, sampled_profile in columns.items():
             try:
@@ -822,12 +862,32 @@ def infer_relationships(
                 ):
                     continue
 
+                potential_children: list[tuple[str, str, ColumnProfile, float]] = []
+                for child_table, child_columns in profiles_by_table.items():
+                    if child_table == table_name:
+                        continue
+                    for child_column, child_profile in child_columns.items():
+                        if not _types_compatible(
+                            sampled_profile.inferred_type, child_profile.inferred_type
+                        ):
+                            continue
+                        name_score = name_similarity(
+                            table_name, column_name, child_table, child_column
+                        )
+                        if name_score >= MIN_RELATIONSHIP_NAME_SIMILARITY:
+                            potential_children.append(
+                                (child_table, child_column, child_profile, name_score)
+                            )
+                if not potential_children:
+                    continue
+
                 source_profile = source_profile_for(table_name, column_name)
                 if (
                     _is_parent_candidate(source_profile)
                     or _is_small_parent_candidate(source_profile)
                 ):
                     parent_candidates.append((table_name, column_name, source_profile))
+                    potential_children_by_parent[(table_name, column_name)] = potential_children
             except Exception:
                 parent_candidate_errors += 1
                 # Keep one malformed column from aborting the full request,
@@ -864,13 +924,10 @@ def infer_relationships(
         parent_trim_whitespace, parent_case_variation = normalization_flags_for(
             parent_table, parent_column
         )
-        for child_table, child_columns in profiles_by_table.items():
-            if child_table == parent_table:
-                continue
-            for child_column, child_profile in child_columns.items():
+        for child_table, child_column, child_profile, name_score in potential_children_by_parent[
+            (parent_table, parent_column)
+        ]:
                 try:
-                    if not _types_compatible(parent_profile.inferred_type, child_profile.inferred_type):
-                        continue
                     child_counts = counts_for(child_table, child_column)
                     source_child_profile = source_profile_for(child_table, child_column)
                     # Do not reject a candidate merely because orphan values
@@ -897,6 +954,7 @@ def infer_relationships(
                         allow_casefold_normalization=(
                             parent_case_variation or child_case_variation
                         ),
+                        name_similarity_score=name_score,
                     )
                 except Exception:
                     candidate_pair_errors += 1
@@ -998,8 +1056,13 @@ def _evaluate_pair(
     normalized_child_cache: dict[tuple[str, str, str], tuple[int, int]] | None = None,
     allow_trim_normalization: bool = True,
     allow_casefold_normalization: bool = True,
+    name_similarity_score: float | None = None,
 ) -> Optional[RelationshipCandidate]:
-    name_sim = name_similarity(parent_table, parent_column, child_table, child_column)
+    name_sim = (
+        name_similarity_score
+        if name_similarity_score is not None
+        else name_similarity(parent_table, parent_column, child_table, child_column)
+    )
     type_score = type_exactness(parent_profile.inferred_type, child_profile.inferred_type)
     child_missing_percentage = _missing_percentage(child_profile)
     null_rate_score = 1.0 - (child_missing_percentage / 100.0)
