@@ -159,29 +159,36 @@ interface ReferentialComputation {
  * hasn't been shown to have a referential problem, it simply has nothing
  * to check, which is a different thing from "this dimension scored 0". */
 function computeReferentialIntegrity(relationships: ProfileRelationship[]): ReferentialComputation {
-  if (relationships.length === 0) {
+  // A rejected candidate is a human decision that it is not a real
+  // relationship. It must not lower (or otherwise influence) referential
+  // integrity. Inferred and confirmed candidates remain measurable.
+  const reviewedRelationships = relationships.filter((relationship) => relationship.status !== "rejected");
+  if (reviewedRelationships.length === 0) {
     return {
       score: null,
       applicable: false,
       relationshipCount: 0,
       contributingRelationships: [],
-      reason: "no relationships were inferred for this version",
+      reason: relationships.length
+        ? "all inferred relationships were rejected during review"
+        : "no relationships were inferred for this version",
     };
   }
 
-  const sum = relationships.reduce((acc, r) => acc + (1 - r.orphan_percentage / 100), 0);
-  const score = round2(Math.max(0, (sum / relationships.length) * 100));
+  const sum = reviewedRelationships.reduce((acc, r) => acc + (1 - r.orphan_percentage / 100), 0);
+  const score = round2(Math.max(0, (sum / reviewedRelationships.length) * 100));
 
   return {
     score,
     applicable: true,
-    relationshipCount: relationships.length,
-    contributingRelationships: relationships.map((r) => ({
+    relationshipCount: reviewedRelationships.length,
+    contributingRelationships: reviewedRelationships.map((r) => ({
       parentTable: r.parent_table,
       parentColumn: r.parent_column,
       childTable: r.child_table,
       childColumn: r.child_column,
       orphanPercentage: r.orphan_percentage,
+      status: r.status,
     })),
     reason: null,
   };
