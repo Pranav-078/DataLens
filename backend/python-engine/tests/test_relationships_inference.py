@@ -473,6 +473,19 @@ class TestPrimaryKeyCandidateDiagnostics:
         assert candidate["missing_percentage"] > 10.0
         assert "missing_key_rate_exceeds_10_percent" in candidate["rejection_reasons"]
 
+    def test_fast_preview_marks_key_type_inference_as_sampled(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        tables = {"customers": pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(
+            tables, profiles.tables, profile_mode="fast"
+        )[0]
+
+        assert candidate["statistics_source"] == "full_source"
+        assert candidate["type_inference_source"] == "sampled_profile"
+        assert candidate["profile_mode"] == "fast"
+
     def test_small_unique_tables_are_reported_as_insufficient_evidence(self):
         from app.relationships.inference import analyze_primary_key_candidates
 
