@@ -39,6 +39,13 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
     <p>Choose a connection in Graph View or a linked field in Table View to inspect its evidence, confidence and referential integrity.</p>
   </aside>;
 
+  const parentColumns = (Array.isArray(item.parentColumns) && item.parentColumns.length
+    ? item.parentColumns : Array.isArray(item.evidence?.parent_columns) ? item.evidence.parent_columns : [item.parentColumn]
+  ).filter(Boolean);
+  const childColumns = (Array.isArray(item.childColumns) && item.childColumns.length
+    ? item.childColumns : Array.isArray(item.evidence?.child_columns) ? item.evidence.child_columns : [item.childColumn]
+  ).filter(Boolean);
+  const isComposite = parentColumns.length > 1 || childColumns.length > 1;
   const scalarEvidence = Object.entries(item.evidence || {}).filter(([, value]) =>
     value === null || ["string", "number", "boolean"].includes(typeof value)
   );
@@ -58,13 +65,13 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
       <span className="rel-inspector-status"><i/> {humanize(item.status || "inferred")}</span>
     </div>
     <div className="rel-inspector-route">
-      <span className="rel-inspector-endpoint"><small>PARENT</small><strong>{item.parentTable}</strong><code>{item.parentColumn}</code></span>
+      <span className="rel-inspector-endpoint"><small>PARENT</small><strong>{item.parentTable}</strong><code>{parentColumns.join(" + ")}</code></span>
       <span className="rel-inspector-arrow"><ArrowRight size={16}/></span>
-      <span className="rel-inspector-endpoint child"><small>CHILD</small><strong>{item.childTable}</strong><code>{item.childColumn}</code></span>
+      <span className="rel-inspector-endpoint child"><small>CHILD</small><strong>{item.childTable}</strong><code>{childColumns.join(" + ")}</code></span>
     </div>
     <div className="rel-inspector-badges">
       <span className={"rel-confidence " + bandClass(item.confidenceBand)}>{humanize(item.confidenceBand || "candidate")} confidence</span>
-      <span className="rel-inferred-badge">{humanize(item.evidence?.verification_level || "inferred")} · {item.evidence?.relationship_shape === "one_to_one" ? "1 to 1" : "1 to many"}</span>
+      <span className="rel-inferred-badge">{isComposite ? "Composite foreign key" : humanize(item.evidence?.verification_level || "inferred") + " · " + (item.evidence?.relationship_shape === "one_to_one" ? "1 to 1" : "1 to many")}</span>
     </div>
     <div className="rel-inspector-metrics">
       <Metric title="CONFIDENCE" value={percent(item.confidence)} note="Heuristic score, not a probability"/>
@@ -124,8 +131,8 @@ function TableView({ tables, items, focusedTable, selectedId, onFocusTable, onSe
         <ChevronRight size={15}/>
       </button>
       <div className="rel-table-view-columns">{(table.columns || []).map(column => {
-        const parentLinks = links.filter(item => item.parentTable === name && item.parentColumn === column.columnName);
-        const childLinks = links.filter(item => item.childTable === name && item.childColumn === column.columnName);
+        const parentLinks = links.filter(item => item.parentTable === name && (item.parentColumns?.length ? item.parentColumns : item.evidence?.parent_columns || [item.parentColumn]).includes(column.columnName));
+        const childLinks = links.filter(item => item.childTable === name && (item.childColumns?.length ? item.childColumns : item.evidence?.child_columns || [item.childColumn]).includes(column.columnName));
         const isPk = column.isPkCandidate || parentLinks.length > 0;
         const isFk = childLinks.length > 0;
         return <div className="rel-table-view-column" key={column.id || column.columnName}>
@@ -248,8 +255,8 @@ function RelationshipGraph({
           className={String(rel.id) === String(selectedId) ? "rel-network-edge-label selected" : "rel-network-edge-label"}
           style={{ left: middleX - 88, top: middleY - 13 }}
           onClick={() => onSelect(rel.id)}
-          title={`${rel.parentTable}.${rel.parentColumn} → ${rel.childTable}.${rel.childColumn}`}>
-          {rel.parentColumn} → {rel.childColumn}
+          title={`${rel.parentTable}.${(rel.parentColumns || rel.evidence?.parent_columns || [rel.parentColumn]).join(" + ")} → ${rel.childTable}.${(rel.childColumns || rel.evidence?.child_columns || [rel.childColumn]).join(" + ")}`}>
+          {(rel.parentColumns || rel.evidence?.parent_columns || [rel.parentColumn]).join(" + ")} → {(rel.childColumns || rel.evidence?.child_columns || [rel.childColumn]).join(" + ")}
         </button>;
       })}
 
@@ -355,7 +362,7 @@ export function RelationshipsPage({ projectId, versionId }) {
   useEffect(() => { load(); }, [projectId, versionId]);
 
   const visible = useMemo(() => items.filter(item => {
-    const haystack = [item.parentTable, item.parentColumn, item.childTable, item.childColumn].join(" ").toLowerCase();
+    const haystack = [item.parentTable, ...(item.parentColumns || item.evidence?.parent_columns || [item.parentColumn]), item.childTable, ...(item.childColumns || item.evidence?.child_columns || [item.childColumn])].join(" ").toLowerCase();
     const matchesTable = !focusedTable || item.parentTable === focusedTable || item.childTable === focusedTable;
     return haystack.includes(search.toLowerCase()) && matchesTable &&
       (filter === "all" || (filter === "high" ? bandClass(item.confidenceBand) === "high" : n(item.orphanCount) > 0));
