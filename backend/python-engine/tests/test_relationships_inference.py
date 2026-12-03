@@ -975,3 +975,55 @@ class TestDateAndUuidRelationshipKeys:
         assert len(matches) == 1
         assert matches[0].value_overlap == 1.0
         assert matches[0].evidence["normalization_method"] == "exact_string"
+
+
+class TestCompositeForeignKeyInference:
+    def test_infers_ordered_composite_foreign_key_and_counts_orphan_rows(self):
+        parent = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        child = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)] + ["R9", None],
+            "period_code": [f"P{i // 5}" for i in range(30)] + ["P9", "P0"],
+        })
+        tables = {"region_periods": parent, "sales": child}
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        composite = [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+        ]
+
+        assert len(composite) == 1
+        relationship = composite[0]
+        assert relationship.parent_table == "region_periods"
+        assert relationship.child_table == "sales"
+        assert relationship.parent_columns == ("region_code", "period_code")
+        assert relationship.child_columns == ("region_code", "period_code")
+        assert relationship.evidence["parent_tuple_is_unique"] is True
+        assert relationship.evidence["child_partial_null_tuple_rows"] == 1
+        assert relationship.evidence["unmatched_child_rows"] == 1
+        assert relationship.orphan_count == 1
+        assert relationship.value_overlap > 0.9
+
+    def test_rejects_duplicate_composite_parent_tuples(self):
+        parent = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        parent.loc[29, ["region_code", "period_code"]] = ["R0", "P0"]
+        child = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        tables = {"region_periods": parent, "sales": child}
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+
+        assert not [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+        ]
