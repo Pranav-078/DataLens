@@ -196,6 +196,8 @@ jobs:
         with:
           name: python-dependency-locks
           path: backend/python-engine/
+      - name: Validate local development Compose configuration
+        run: docker compose --env-file .env.example -f docker-compose.yml config --quiet
       - name: Validate production Compose configuration
         run: docker compose --env-file .env.production.example -f docker-compose.production.yml config --quiet
       - name: Check production backup script syntax
