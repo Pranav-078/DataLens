@@ -58,6 +58,21 @@ export async function uploadKnowledgeDocument(req: Request, res: Response) {
     return;
   }
 
+  const chunks = splitTextIntoChunks(content);
+  if (chunks.length > config.RAG_MAX_DOCUMENT_CHUNKS) {
+    res.status(413).json({
+      error: {
+        code: "DOCUMENT_CHUNK_LIMIT_EXCEEDED",
+        message: "This document is too large to index in one upload. Split it into smaller documents and retry.",
+        details: {
+          chunkCount: chunks.length,
+          maximumChunks: config.RAG_MAX_DOCUMENT_CHUNKS,
+        },
+      },
+    });
+    return;
+  }
+
   const document = await prisma.document.create({ data: {
     projectId,
     filename: safeFilename,
@@ -68,7 +83,6 @@ export async function uploadKnowledgeDocument(req: Request, res: Response) {
   } });
 
   try {
-    const chunks = splitTextIntoChunks(content);
     // Complete external embedding calls before opening the DB transaction.
     // A provider failure cannot leave a partially indexed document.
     const embeddedChunks: Array<{ chunk: typeof chunks[number]; vectorLiteral: string }> = [];
