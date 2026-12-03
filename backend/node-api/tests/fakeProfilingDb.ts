@@ -177,6 +177,13 @@ export function createFakeDb() {
           }
           return { count: before - relationships.length };
         }),
+        updateMany: vi.fn(async ({ where, data }: any) => {
+          const matches = relationships.filter(
+            row => row.id === where.id && row.versionId === where.versionId
+          );
+          matches.forEach(row => Object.assign(row, data));
+          return { count: matches.length };
+        }),
       },
       qualityScore: {
         create: vi.fn(async ({ data }: any) => {
