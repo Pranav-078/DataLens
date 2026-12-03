@@ -225,6 +225,8 @@ export async function persistProfilingOutcome(
     for (const rel of params.relationships) {
       const parentTableId = params.tableIdByName[rel.parent_table];
       const childTableId = params.tableIdByName[rel.child_table];
+      // Preserve the established defensive behavior for unknown tables.
+      if (!parentTableId || !childTableId) continue;
       const parentColumnNames = rel.parent_columns?.length ? rel.parent_columns : [rel.parent_column];
       const childColumnNames = rel.child_columns?.length ? rel.child_columns : [rel.child_column];
       const parentColumnIds = parentColumnNames.map((name) => {
