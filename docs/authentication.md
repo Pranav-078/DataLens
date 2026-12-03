@@ -40,7 +40,7 @@ Rebuild/restart the API after changing the environment:
 docker compose up -d --build api
 ```
 
-The API starts with `prisma migrate deploy`; the additive account migration creates the `users` table and nullable `projects.owner_user_id` field. Existing projects and dataset versions are preserved and remain unowned legacy/admin workspaces.
+Local Docker Compose runs a one-shot `migrate` service with `prisma migrate deploy` before the API starts. The additive account migration creates the `users` table and nullable `projects.owner_user_id` field. Existing projects and dataset versions are preserved and remain unowned legacy/admin workspaces. Production uses the separate migration service described in [production-deployment.md](production-deployment.md).
 
 ## Registration and login
 
