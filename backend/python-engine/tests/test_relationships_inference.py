@@ -437,6 +437,22 @@ class TestConservativeValueNormalization:
         assert relation.evidence["normalization_penalty"] == 0.08
         assert "case_insensitive_matching_was_used" in relation.evidence["uncertainty_reasons"]
 
+    def test_normalization_is_rejected_when_it_collapses_distinct_parent_keys(self):
+        parent_values = ["A", " A "] + [f"C{i:03d}" for i in range(2, 30)]
+        child_values = ["A", " a "] + [f"C{i:03d}" for i in range(2, 30)]
+        tables = {
+            "customers": pd.DataFrame({"customer_id": parent_values}),
+            "orders": pd.DataFrame({"customer_id": child_values}),
+        }
+        profiles = profile(tables)
+        relationships = infer_relationships(tables, profiles.tables)
+
+        assert len(relationships) == 1
+        relation = relationships[0]
+        assert relation.evidence["normalization_method"] == "exact_string"
+        assert relation.evidence["raw_value_overlap"] < 1.0
+        assert relation.orphan_count == 1
+
     def test_leading_zero_identifiers_are_never_numerically_coerced(self):
         parent = pd.DataFrame({"customer_id": [f"{i:03d}" for i in range(30)]})
         child = pd.DataFrame({"customer_id": [str(i) for i in range(30)]})
