@@ -74,6 +74,18 @@ describe("profilerClient — distinct failure mappings", () => {
     await expect(callProfilerStub(1)).rejects.toMatchObject({ code: ErrorCode.PROFILER_TIMEOUT });
   });
 
+  it("keeps the timeout active while reading a response body after headers", async () => {
+    nextHandler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.flushHeaders();
+      setTimeout(() => {
+        if (!res.destroyed) res.end(JSON.stringify({ status: "stub_ok", receivedTables: 1 }));
+      }, 2000);
+    };
+    const callProfilerStub = await loadClientPointedAt(baseUrl, 300);
+    await expect(callProfilerStub(1)).rejects.toMatchObject({ code: ErrorCode.PROFILER_TIMEOUT });
+  });
+
   it("maps upstream 501 to PROFILER_NOT_IMPLEMENTED, distinct from other 5xx", async () => {
     nextHandler = (_req, res) => res.writeHead(501).end();
     const callProfilerStub = await loadClientPointedAt(baseUrl);
