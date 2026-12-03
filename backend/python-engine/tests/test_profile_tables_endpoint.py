@@ -66,13 +66,14 @@ def test_profile_endpoint_keeps_empty_and_whitespace_only_counts_distinct():
         json={
             "tables": [{
                 "tableName": "values",
-                "csvContent": "value\n\"\"\n   \n\t\nNULL\nNA\ntext\n",
+                "csvContent": "value\n\"\"\n\n   \n\t\nNULL\nNA\ntext\n",
             }]
         },
     )
     assert resp.status_code == 200
     body = resp.json()
     column = body["tables"][0]["columns"][0]
+    assert body["tables"][0]["rowCount"] == 6  # the truly blank physical line is skipped
     assert column["nullCount"] == 2
     assert column["emptyStringCount"] == 1
     assert column["whitespaceOnlyCount"] == 2
