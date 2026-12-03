@@ -234,54 +234,61 @@ async function postToProfiler<T>(path: string, requestBody: unknown, isValidResp
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.PROFILER_TIMEOUT_MS);
 
-  let response: Response;
   try {
-    response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(requestBody),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
-      throw Errors.profilerTimeout(config.PROFILER_TIMEOUT_MS, err);
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        throw Errors.profilerTimeout(config.PROFILER_TIMEOUT_MS, err);
+      }
+      // Connection refused, DNS failure, ECONNRESET, etc. — the service is
+      // simply not reachable, distinct from it being reachable but slow.
+      throw Errors.profilerUnavailable(err);
     }
-    // Connection refused, DNS failure, ECONNRESET, etc. — the service is
-    // simply not reachable, distinct from it being reachable but slow.
-    throw Errors.profilerUnavailable(err);
+
+    if (response.status === 501) {
+      throw Errors.profilerNotImplemented();
+    }
+
+    if (response.status >= 500) {
+      throw Errors.profilerError(response.status);
+    }
+
+    if (!response.ok) {
+      // A 4xx from our own Python service means WE sent it something it
+      // rejected — a bug on our side, but still not something to blame on
+      // "the profiler is down". Treated as a bad-response case rather than
+      // inventing a sixth category for it.
+      throw Errors.profilerBadResponse(`upstream returned ${response.status}`);
+    }
+
+    let body: unknown;
+    try {
+      // Keep the abort timer active while consuming the response body too.
+      // fetch() resolves at headers; response.json() can still stall.
+      body = await response.json();
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        throw Errors.profilerTimeout(config.PROFILER_TIMEOUT_MS, err);
+      }
+      throw Errors.profilerBadResponse("response body was not valid JSON", err);
+    }
+
+    if (!isValidResponse(body)) {
+      logger.warn({ body, path }, "Profiler returned a 2xx with an unexpected shape");
+      throw Errors.profilerBadResponse("response did not match the expected contract");
+    }
+
+    return body;
   } finally {
     clearTimeout(timeout);
   }
-
-  if (response.status === 501) {
-    throw Errors.profilerNotImplemented();
-  }
-
-  if (response.status >= 500) {
-    throw Errors.profilerError(response.status);
-  }
-
-  if (!response.ok) {
-    // A 4xx from our own Python service means WE sent it something it
-    // rejected — a bug on our side, but still not something to blame on
-    // "the profiler is down". Treated as a bad-response case rather than
-    // inventing a sixth category for it.
-    throw Errors.profilerBadResponse(`upstream returned ${response.status}`);
-  }
-
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch (err) {
-    throw Errors.profilerBadResponse("response body was not valid JSON", err);
-  }
-
-  if (!isValidResponse(body)) {
-    logger.warn({ body, path }, "Profiler returned a 2xx with an unexpected shape");
-    throw Errors.profilerBadResponse("response did not match the expected contract");
-  }
-
-  return body;
 }
 
 /**
