@@ -12,7 +12,13 @@ from .utils import infer_type_from_values, is_null_value, name_matches
 
 
 def _is_empty_string(value: object) -> bool:
-    return isinstance(value, str) and value.strip() == ""
+    """An empty CSV field is exactly the empty string, not whitespace."""
+    return isinstance(value, str) and value == ""
+
+
+def _is_whitespace_only(value: object) -> bool:
+    """Whitespace-only values are distinct from both null tokens and empty fields."""
+    return isinstance(value, str) and value != "" and value.strip() == ""
 
 
 def build_dataset_profile(table: str, frame: pd.DataFrame, config: ProfilerConfig) -> DatasetProfile:
@@ -25,15 +31,19 @@ def build_dataset_profile(table: str, frame: pd.DataFrame, config: ProfilerConfi
         values = series.tolist()
         null_count = 0
         empty_count = 0
+        whitespace_only_count = 0
         non_null_values = []
         for value in values:
             is_null = is_null_value(value, config.missing_tokens)
             is_empty = _is_empty_string(value)
+            is_whitespace_only = _is_whitespace_only(value)
             if is_null:
                 null_count += 1
             if is_empty:
                 empty_count += 1
-            if not is_null and not is_empty:
+            if is_whitespace_only:
+                whitespace_only_count += 1
+            if not is_null and not is_empty and not is_whitespace_only:
                 non_null_values.append(value)
         unique_count = len({str(value) for value in non_null_values})
         columns.append(
@@ -49,6 +59,7 @@ def build_dataset_profile(table: str, frame: pd.DataFrame, config: ProfilerConfi
                 null_count=null_count,
                 null_percentage=round((null_count / len(frame) * 100) if len(frame) else 0.0, 6),
                 empty_string_count=empty_count,
+                whitespace_only_count=whitespace_only_count,
             )
         )
     return DatasetProfile(
