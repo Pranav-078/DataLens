@@ -28,8 +28,10 @@ export const uploadFiles = (files, projectId, profileMode = "full") => {
 };
 
 export const getVersionTables = (p, v) => api.get("/projects/" + p + "/versions/" + v + "/tables");
-export const getVersionIssues = (p, v, page = 1, pageSize = 100) =>
-  api.get("/projects/" + p + "/versions/" + v + "/issues", { params: { page, pageSize } });
+export const getVersionIssues = (p, v, page = 1, pageSize = 100, severity, search) =>
+  api.get("/projects/" + p + "/versions/" + v + "/issues", {
+    params: { page, pageSize, ...(severity && severity !== "all" ? { severity } : {}), ...(search ? { search } : {}) }
+  });
 export const getVersionRelationships = (p, v) => api.get("/projects/" + p + "/versions/" + v + "/relationships");
 export const updateVersionRelationshipStatus = (p, v, relationshipId, status) =>
   api.patch(
