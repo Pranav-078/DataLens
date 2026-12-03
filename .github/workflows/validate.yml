@@ -105,6 +105,8 @@ jobs:
           pip-audit --strict --no-deps -r requirements-dev.lock
       - name: Run profiler tests
         run: python -m pytest -q
+      - name: Evaluate relationships against labelled clean fixture
+        run: python ../../evaluation/relationship_accuracy.py
       - name: Upload tested Python dependency locks
         uses: actions/upload-artifact@v6
         with:
