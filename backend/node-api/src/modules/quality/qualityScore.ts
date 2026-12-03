@@ -347,6 +347,8 @@ export function computeQualityScore(
             weightedContribution: round2(weightsUsed.referentialIntegrity * (referential.score as number)),
             applicable: true,
             relationshipCount: referential.relationshipCount,
+            excludedRelationshipCount: referential.excludedRelationshipCount,
+            excludedRelationships: referential.excludedRelationships,
             contributingRelationships: referential.contributingRelationships,
           }
         : {
@@ -357,6 +359,8 @@ export function computeQualityScore(
             applicable: false,
             reason: referential.reason,
             relationshipCount: 0,
+            excludedRelationshipCount: referential.excludedRelationshipCount,
+            excludedRelationships: referential.excludedRelationships,
           },
     },
     weightRedistribution: weightRedistributed
