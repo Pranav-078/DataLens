@@ -18,7 +18,7 @@ import {
 
 function Shell({ children, onLogout, apiStatus, theme, onToggleTheme, currentUser, projectName }) {
   const displayName = currentUser?.name || "Workspace user";
-  const avatarText = displayName.split(/\\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "DL";
+  const avatarText = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "DL";
   const links = [
     ["/", "Overview", LayoutDashboard],
     ["/datasets", "Data catalog", Database],
