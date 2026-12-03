@@ -212,6 +212,41 @@ export async function rebuildVersionRelationships(req: Request, res: Response) {
   });
 }
 
+// PATCH /projects/:projectId/versions/:versionId/relationships/:relationshipId/status
+export async function updateVersionRelationshipStatus(req: Request, res: Response) {
+  const { projectId, versionId, relationshipId } = req.params as {
+    projectId: string; versionId: string; relationshipId: string;
+  };
+  const status = req.body?.status;
+  if (status !== "confirmed" && status !== "rejected") {
+    res.status(400).json({
+      error: { code: "VALIDATION_FAILED", message: "Relationship status must be confirmed or rejected." },
+    });
+    return;
+  }
+
+  const version = await getVersionScopedToProject(db, projectId, versionId);
+  if (version.status !== "ready") {
+    res.status(409).json({
+      error: { code: "VERSION_NOT_READY", message: "Relationships can only be reviewed on a completed dataset version." },
+    });
+    return;
+  }
+
+  const result = await db.inferredRelationship.updateMany({
+    where: { id: relationshipId, versionId },
+    data: { status },
+  });
+  if (result.count === 0) {
+    res.status(404).json({
+      error: { code: "RELATIONSHIP_NOT_FOUND", message: "Relationship was not found in this dataset version." },
+    });
+    return;
+  }
+
+  res.status(200).json({ versionId, relationshipId, status });
+}
+
 // GET /projects/:projectId/versions/:versionId/quality-score
 export async function getVersionQualityScore(req: Request, res: Response) {
   const { projectId, versionId } = req.params as { projectId: string; versionId: string };
