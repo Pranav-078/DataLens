@@ -401,15 +401,21 @@ def infer_relationships(
     parent_candidates: list[tuple[str, str, ColumnProfile]] = []
     all_table_names = set(profiles_by_table)
     for table_name, columns in profiles_by_table.items():
-        for column_name in columns:
+        for column_name, sampled_profile in columns.items():
             try:
-                source_profile = source_profile_for(table_name, column_name)
-                if (
-                    _is_parent_candidate(source_profile)
-                    and not _looks_like_foreign_key_column(
-                        table_name, column_name, all_table_names
-                    )
+                # Parent keys are restricted to integer/string types. Avoid
+                # scanning and caching full values for columns whose sampled
+                # type can never qualify, and skip FK-shaped columns before
+                # materializing their full-source frequency counters.
+                if sampled_profile.inferred_type not in PARENT_CANDIDATE_TYPES:
+                    continue
+                if _looks_like_foreign_key_column(
+                    table_name, column_name, all_table_names
                 ):
+                    continue
+
+                source_profile = source_profile_for(table_name, column_name)
+                if _is_parent_candidate(source_profile):
                     parent_candidates.append((table_name, column_name, source_profile))
             except Exception:
                 continue  # malformed profiles/columns are safely excluded
