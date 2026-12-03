@@ -61,10 +61,11 @@ def test_profile_tables_response_includes_table_and_column_profile_summaries():
 
 
 def _many_to_many_fixture_payload():
-    authors = "author_id\\n" + "".join(f"A{i:03d}\\n" for i in range(30))
-    books = "book_id\\n" + "".join(f"B{i:03d}\\n" for i in range(20))
-    bridge = "author_id,book_id\\n" + "".join(
-        f"A{i % 30:03d},B{i % 20:03d}\\n" for i in range(60)
+    newline = chr(10)
+    authors = "author_id" + newline + "".join(f"A{i:03d}" + newline for i in range(30))
+    books = "book_id" + newline + "".join(f"B{i:03d}" + newline for i in range(20))
+    bridge = "author_id,book_id" + newline + "".join(
+        f"A{i % 30:03d},B{i % 20:03d}" + newline for i in range(60)
     )
     return [
         {"tableName": "authors", "csvContent": authors},
