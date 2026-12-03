@@ -228,7 +228,7 @@ def _load_csv_string(csv_content: str) -> pd.DataFrame:
     normalized_csv = _remove_truly_empty_csv_records(csv_content)
     header = next(csv.reader(io.StringIO(normalized_csv, newline="")), [])
     if header:
-        header[0] = header[0].lstrip("\\ufeff")
+        header[0] = header[0].lstrip("\ufeff")
     header_positions: dict[str, list[int]] = defaultdict(list)
     for position, name in enumerate(header):
         header_positions[name].append(position)
