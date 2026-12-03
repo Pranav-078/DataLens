@@ -305,6 +305,7 @@ export function RelationshipsPage({ projectId, versionId }) {
       setTables(relationshipResponse.data.tables || []);
       setManyToMany(relationshipResponse.data.manyToManyRelationships || []);
       setPrimaryKeyCandidates(relationshipResponse.data.primaryKeyCandidates || []);
+      setProfileMode(relationshipResponse.data.profileMode || "full");
       setSelected(current => next.some(item => String(item.id) === String(current)) ? current : String(next[0]?.id ?? ""));
     } catch (err) {
       setError(getApiError(err));
@@ -407,6 +408,9 @@ export function RelationshipsPage({ projectId, versionId }) {
       </div>
     </section>}
 
+    {profileMode === "fast" && <div className="rel-preview-note">
+      <Info size={14}/> Fast Preview sampled column statistics and quality issues. Relationship matching and key-candidate validation use full-source values.
+    </div>}
     {primaryKeyCandidates.some(candidate => candidate.candidateStatus !== "not_evaluated") && <section className="panel rel-key-candidates-panel">
       <div className="panel-heading">
         <div><h3>Primary key candidates</h3><p>Strict primary keys are unique, sufficiently populated and contain no missing identifiers. Nullable unique keys are shown separately.</p></div>
