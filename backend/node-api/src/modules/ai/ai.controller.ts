@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "../../db/prisma.js";
 import { config } from "../../config.js";
 import { embedText, extractPdfText, generateText, generateTextStream } from "./gemini.js";
-import { applyRerankOrder, CitationMarkerSanitizer, reciprocalRankFusion, sanitizeCitationMarkers, splitTextIntoChunks, type RankedChunk } from "./rag.js";
+import { applyRerankOrder, CitationMarkerSanitizer, mapWithConcurrency, reciprocalRankFusion, sanitizeCitationMarkers, splitTextIntoChunks, type RankedChunk } from "./rag.js";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 export const documentUploadMiddleware = upload.single("file");
