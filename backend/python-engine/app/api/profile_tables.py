@@ -168,6 +168,7 @@ class ProfileRelationshipsResponse(BaseModel):
     tableCount: int
     relationships: list[RelationshipPayload]
     manyToManyRelationships: list[dict] = Field(default_factory=list)
+    primaryKeyCandidates: list[PrimaryKeyCandidatePayload] = Field(default_factory=list)
 
 
 def _remove_truly_empty_csv_records(csv_content: str) -> str:
