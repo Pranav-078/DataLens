@@ -14,8 +14,11 @@ use the checked-in ground-truth regression tests for correctness validation.
 from __future__ import annotations
 
 import argparse
+import cProfile
+import io
 import json
 import platform
+import pstats
 import statistics
 import sys
 import time
@@ -188,6 +191,20 @@ def build_report(
     }
 
 
+def profile_relationship_inference(tables: dict[str, pd.DataFrame]) -> None:
+    """Print the top cumulative-time functions for one unmeasured inference run."""
+    profiles = DataProfiler().profile(tables)
+    profiler = cProfile.Profile()
+    profiler.enable()
+    infer_relationships(tables, profiles.tables)
+    profiler.disable()
+
+    stream = io.StringIO()
+    pstats.Stats(profiler, stream=stream).strip_dirs().sort_stats("cumulative").print_stats(25)
+    print("Relationship inference cProfile (top 25 cumulative functions):")
+    print(stream.getvalue())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -214,6 +231,11 @@ def main() -> int:
         default=None,
         help="Optional path to write the JSON report",
     )
+    parser.add_argument(
+        "--profile-inference",
+        action="store_true",
+        help="Print cProfile top functions for one separate, unmeasured inference run",
+    )
     args = parser.parse_args()
 
     if args.repeat < 1:
@@ -223,6 +245,8 @@ def main() -> int:
 
     tables, load_ms = load_tables(args.dataset_dir)
     report = build_report(args.dataset_dir, tables, load_ms, args.repeat, args.warmup)
+    if args.profile_inference:
+        profile_relationship_inference(tables)
     rendered = json.dumps(report, indent=2)
 
     if args.output is not None:
