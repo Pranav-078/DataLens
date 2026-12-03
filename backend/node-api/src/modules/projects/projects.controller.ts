@@ -80,7 +80,7 @@ export async function getTables(req: Request, res: Response) {
 
   res.status(200).json({
     versionId,
-    profileMode: version.profileMode ?? "full",
+    profileMode: version.label?.startsWith("FAST PREVIEW") ? "fast" : "full",
     tables: tables.map((t) => ({
       id: t.id,
       tableName: t.tableName,
