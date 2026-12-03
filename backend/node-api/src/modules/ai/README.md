@@ -17,7 +17,7 @@ DataLens uses a project-scoped retrieval-augmented generation (RAG) pipeline. It
 
 1. Validate and extract an uploaded PDF, TXT or Markdown file.
 2. Split text around paragraph boundaries, preserving Markdown headings and page markers when present.
-3. Generate Gemini embeddings and store chunk text, metadata and vectors in PostgreSQL.
+3. Generate Gemini embeddings with a bounded worker pool and store chunk text, metadata and vectors in PostgreSQL. The pool preserves chunk order, stops scheduling new requests after the first provider failure and waits for in-flight work to settle.
 4. Retrieve candidate evidence from vector search and PostgreSQL full-text search in parallel.
 5. Merge candidate rankings with Reciprocal Rank Fusion.
 6. Optionally rerank candidates with Gemini; retain the RRF order on reranker failure.
@@ -35,6 +35,8 @@ Set `GEMINI_API_KEY` in the repository-root `.env`. Never put this secret in fro
 | `RAG_TOP_K` | `5` | Final evidence passages |
 | `RAG_MIN_SIMILARITY` | `0.20` | Minimum vector similarity for vector-only candidates |
 | `RAG_HISTORY_MESSAGES` | `8` | Recent chat messages supplied as context |
+| `RAG_MAX_DOCUMENT_CHUNKS` | `250` | Maximum chunks accepted for one synchronous document-indexing request |
+| `RAG_EMBEDDING_CONCURRENCY` | `3` | Maximum parallel Gemini embedding requests (bounded to 1–8) |
 
 Docker Compose passes these settings to the API service. The values can be overridden in the root `.env`.
 
@@ -46,7 +48,8 @@ Docker Compose passes these settings to the API service. The values can be overr
 
 - `.pdf`, `.txt`, or `.md`
 - Documents are stored as project-scoped records.
-- Chunks are embedded and stored in `document_chunks`.
+- A document that exceeds `RAG_MAX_DOCUMENT_CHUNKS` is rejected before provider calls begin.
+- Chunks are embedded with bounded concurrency and stored in `document_chunks`.
 - Document status is set to `ready` only after indexing finishes; a failed indexing attempt is marked `failed`.
 
 ### Ask the assistant
@@ -89,6 +92,7 @@ npm run build
 
 RAG utility tests cover:
 - heading-aware chunk splitting and invalid chunk settings;
+- bounded embedding concurrency, stable result order and fail-fast scheduling;
 - vector/keyword reciprocal rank fusion;
 - validating model-produced rerank IDs;
 - Precision@K, Recall@K, MRR and nDCG@K calculations.
