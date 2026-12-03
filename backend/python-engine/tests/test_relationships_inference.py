@@ -491,3 +491,42 @@ class TestFullSourceParentValidation:
             if item.child_table == "orders" and item.child_column == "customer_id"
         ]
         assert rel.evidence["relationship_shape"] == "one_to_one"
+
+
+class TestErrorObservability:
+    def test_skipped_candidate_errors_are_logged_and_valid_pairs_still_survive(
+        self, monkeypatch, caplog
+    ):
+        import logging
+        import app.relationships.inference as inference
+
+        customers = make_customers(30)
+        customers["broken_id"] = [f"B{i:03d}" for i in range(30)]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(40)],
+            "customer_id": [customers["id"][i % 30] for i in range(40)],
+        })
+        tables = {"customers": customers, "orders": orders}
+        profiles = profile(tables)
+
+        original = inference._count_non_missing_values
+
+        def fail_one_column(series):
+            if series.name == "broken_id":
+                raise RuntimeError("synthetic column scan failure")
+            return original(series)
+
+        monkeypatch.setattr(inference, "_count_non_missing_values", fail_one_column)
+        with caplog.at_level(logging.ERROR, logger="datasage-profiler"):
+            relationships = inference.infer_relationships(tables, profiles.tables)
+
+        assert any(
+            item.parent_table == "customers"
+            and item.parent_column == "id"
+            and item.child_table == "orders"
+            and item.child_column == "customer_id"
+            for item in relationships
+        )
+        assert "relationship parent candidate skipped" in caplog.text
+        assert "relationship candidate pair skipped" in caplog.text
+        assert "synthetic column scan failure" in caplog.text
