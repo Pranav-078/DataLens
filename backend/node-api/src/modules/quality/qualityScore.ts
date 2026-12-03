@@ -160,40 +160,63 @@ interface ReferentialComputation {
  * to check, which is a different thing from "this dimension scored 0". */
 function computeReferentialIntegrity(relationships: ProfileRelationship[]): ReferentialComputation {
   // A rejected candidate is a human decision that it is not a real
-  // relationship. It must not lower (or otherwise influence) referential
-  // integrity. Inferred and confirmed candidates remain measurable.
-  const reviewedRelationships = relationships.filter((relationship) => relationship.status !== "rejected");
-  if (reviewedRelationships.length === 0) {
+  // relationship. Weak or ambiguous candidates are not reliable enough to
+  // influence the score until a user explicitly confirms them.
+  const eligibleRelationships = relationships.filter((relationship) => {
+    if (relationship.status === "rejected") return false;
+    if (relationship.status === "confirmed") return true;
+    const verificationLevel = relationship.evidence?.verification_level;
+    return !["weak_inferred", "ambiguous_inferred"].includes(String(verificationLevel ?? ""));
+  });
+  const excludedRelationships = relationships
+    .filter((relationship) => !eligibleRelationships.includes(relationship))
+    .map((relationship) => ({
+      parentTable: relationship.parent_table,
+      parentColumn: relationship.parent_column,
+      childTable: relationship.child_table,
+      childColumn: relationship.child_column,
+      status: relationship.status,
+      verificationLevel: relationship.evidence?.verification_level ?? null,
+      reason: relationship.status === "rejected"
+        ? "rejected_during_review"
+        : "weak_or_ambiguous_candidate_requires_confirmation",
+    }));
+
+  if (eligibleRelationships.length === 0) {
     return {
       score: null,
       applicable: false,
       relationshipCount: 0,
+      excludedRelationshipCount: excludedRelationships.length,
+      excludedRelationships,
       contributingRelationships: [],
       reason: relationships.length
-        ? "all inferred relationships were rejected during review"
+        ? "all inferred relationships were rejected or too uncertain for scoring"
         : "no relationships were inferred for this version",
     };
   }
 
-  const sum = reviewedRelationships.reduce((acc, r) => acc + (1 - r.orphan_percentage / 100), 0);
-  const score = round2(Math.max(0, (sum / reviewedRelationships.length) * 100));
+  const sum = eligibleRelationships.reduce((acc, r) => acc + (1 - r.orphan_percentage / 100), 0);
+  const score = round2(Math.max(0, (sum / eligibleRelationships.length) * 100));
 
   return {
     score,
     applicable: true,
-    relationshipCount: reviewedRelationships.length,
-    contributingRelationships: reviewedRelationships.map((r) => ({
+    relationshipCount: eligibleRelationships.length,
+    excludedRelationshipCount: excludedRelationships.length,
+    excludedRelationships,
+    contributingRelationships: eligibleRelationships.map((r) => ({
       parentTable: r.parent_table,
       parentColumn: r.parent_column,
       childTable: r.child_table,
       childColumn: r.child_column,
       orphanPercentage: r.orphan_percentage,
       status: r.status,
+      verificationLevel: r.evidence?.verification_level ?? null,
     })),
     reason: null,
   };
 }
-
 /**
  * Proportionally redistributes an inapplicable dimension's base weight
  * across the applicable dimensions, in proportion to their own base
