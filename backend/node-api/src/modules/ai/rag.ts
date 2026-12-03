@@ -141,13 +141,13 @@ export function applyRerankOrder<T extends { id: string }>(
 
 /** Replace model-generated document markers that do not exist in this turn's sources. */
 export function sanitizeCitationMarkers(answer: string, sourceCount: number): string {
-  const withValidatedMarkers = answer.replace(/\[D(\d+)\]/g, (marker, rawIndex: string) => {
+  return answer.replace(/\[D([^\]\r\n]{0,64})\]/g, (marker, rawIndex: string) => {
+    if (!/^\d+$/.test(rawIndex)) return "[unverified citation]";
     const index = Number(rawIndex);
-    return Number.isInteger(index) && index >= 1 && index <= sourceCount
+    return Number.isSafeInteger(index) && index >= 1 && index <= sourceCount
       ? marker
       : "[unverified citation]";
   });
-  return withValidatedMarkers.replace(/\[D[^\]\r\n]{0,64}\]/g, "[unverified citation]");
 }
 
 /**
