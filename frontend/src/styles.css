@@ -380,6 +380,9 @@ button.rel-map-table.child:hover,button.rel-map-table.child.focused{background:#
 .rel-alternative-list>div{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 8px;border:1px solid #edf1ed;border-radius:6px;background:#fafcfa}
 .rel-alternative-list span{font:8px "SFMono-Regular",Consolas,monospace;color:#78887e;overflow-wrap:anywhere}
 .rel-alternative-list strong{font-size:8px;color:#628554;white-space:nowrap}
+.rel-review-actions{display:flex;gap:8px;margin-top:14px}
+.rel-review-actions .primary-button,.rel-review-actions .secondary-button{flex:1;justify-content:center;padding:9px 8px;font-size:9px;white-space:normal}
+.rel-review-actions button:disabled{opacity:.55;cursor:wait}
 .rel-evidence-advisory{display:flex;align-items:flex-start;gap:7px;margin-top:14px;padding:9px;border:1px solid #e6eddf;border-radius:7px;background:#f7faf3;color:#75866c;font-size:8px;line-height:1.55}
 .rel-evidence-advisory svg{flex:none}
 .rel-evidence-empty{min-height:280px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
