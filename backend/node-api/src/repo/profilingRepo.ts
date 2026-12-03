@@ -168,7 +168,7 @@ export async function persistProfilingOutcome(
             inferredType: col.inferredType,
             isPkCandidate: primaryKeyCandidate?.is_primary_key_candidate ?? false,
             pkConfidence: primaryKeyCandidate?.confidence ?? null,
-            pkCandidateEvidence: primaryKeyCandidate,
+            pkCandidateEvidence: primaryKeyCandidate ? { ...primaryKeyCandidate } : undefined,
           },
         });
         columnIdByTableAndName[`${table.tableName}\u0000${col.columnName}`] = column.id;
