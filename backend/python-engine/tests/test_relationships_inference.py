@@ -405,6 +405,28 @@ class TestVectorizedValueCounts:
         assert counts == {"001": 1, "1": 2, " A ": 1}
 
 
+class TestAmbiguousParentCandidates:
+    def test_equal_parent_candidates_are_flagged_instead_of_appearing_verified(self):
+        values = [f"ID{i:03d}" for i in range(30)]
+        tables = {
+            "alpha": pd.DataFrame({"id": values}),
+            "beta": pd.DataFrame({"id": values}),
+            "records": pd.DataFrame({"id": values}),
+        }
+        profiles = profile(tables)
+        relationships = infer_relationships(tables, profiles.tables)
+        record_relationship = next(
+            item for item in relationships
+            if item.child_table == "records" and item.child_column == "id"
+        )
+
+        assert record_relationship.evidence["ambiguous_parent_candidates"] is True
+        assert record_relationship.evidence["confidence_margin_to_next_candidate"] == 0.0
+        assert record_relationship.evidence["verification_level"] == "ambiguous_inferred"
+        assert len(record_relationship.evidence["other_candidate_parents"]) >= 1
+        assert "multiple_parent_candidates_have_similar_confidence" in record_relationship.evidence["uncertainty_reasons"]
+
+
 class TestConservativeValueNormalization:
     def test_trim_whitespace_matches_identifiers_without_changing_source_values(self):
         parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
