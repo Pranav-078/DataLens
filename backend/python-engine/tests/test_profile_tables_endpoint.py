@@ -74,6 +74,32 @@ def _many_to_many_fixture_payload():
     ]
 
 
+def test_profile_endpoint_reports_duplicate_empty_and_constant_columns():
+    response = client.post(
+        "/internal/profile/tables",
+        json={
+            "tables": [{
+                "tableName": "quality",
+                "csvContent": (
+                    "id,id,,name,constant,empty,source,copy\\n"
+                    "1,2,3,A,X,,alpha,alpha\\n"
+                    "4,5,6,B,X,,beta,beta\\n"
+                ),
+            }]
+        },
+    )
+
+    assert response.status_code == 200
+    issue_types = {item["issueType"] for item in response.json()["aggregatedIssues"]}
+    assert {
+        "duplicate_column_name",
+        "empty_column_name",
+        "duplicate_column",
+        "empty_column",
+        "constant_column",
+    }.issubset(issue_types)
+
+
 def test_profile_endpoint_exposes_many_to_many_bridge_evidence():
     response = client.post(
         "/internal/profile/tables",
