@@ -246,6 +246,39 @@ def _compute_containment_cached(
         orphan_examples=orphan_examples,
     )
 
+
+
+
+def _source_column_profile(
+    sampled_profile: ColumnProfile,
+    source_series: pd.Series,
+    source_counts: Counter[str],
+) -> ColumnProfile:
+    """Build exact cardinality/null statistics from the complete source column.
+
+    Type inference remains the profiler's responsibility; only the statistics
+    that can be measured exactly from cached source frequencies are replaced.
+    This prevents fast-mode samples from hiding duplicate keys or nulls.
+    """
+    non_null_count = sum(source_counts.values())
+    row_count = len(source_series)
+    null_count = max(0, row_count - non_null_count)
+    null_percentage = (100.0 * null_count / row_count) if row_count else 100.0
+    empty_string_count = sum(
+        1 for value in source_series.array
+        if isinstance(value, str) and value == ""
+    )
+    return ColumnProfile(
+        name=sampled_profile.name,
+        inferred_type=sampled_profile.inferred_type,
+        non_null_count=non_null_count,
+        unique_count=len(source_counts),
+        null_count=null_count,
+        null_percentage=null_percentage,
+        empty_string_count=empty_string_count,
+    )
+
+
 def _compute_containment(parent_series: pd.Series, child_series: pd.Series) -> _ContainmentResult:
     """Backward-compatible Series interface used by the profiler unit tests.
 
@@ -264,8 +297,6 @@ def _column_profiles_by_table(table_profiles: list[DatasetProfile]) -> dict[str,
 def infer_relationships(
     tables: dict[str, "pd.DataFrame"],
     table_profiles: list[DatasetProfile],
-    *,
-    validate_parent_keys_against_source: bool = True,
 ) -> list[RelationshipCandidate]:
     """
     The single public entry point. Takes the same `tables` mapping already
@@ -305,42 +336,13 @@ def infer_relationships(
     for table_name, columns in profiles_by_table.items():
         for column_name, sampled_profile in columns.items():
             try:
-                if validate_parent_keys_against_source:
-                    source_counts = counts_for(table_name, column_name)
-                    source_non_null = sum(source_counts.values())
-                    if source_non_null == 0:
-                        continue
-                    source_unique = len(source_counts)
-                    source_uniqueness = source_unique / source_non_null
-                    if (
-                        source_uniqueness < MIN_PARENT_UNIQUENESS
-                        or source_unique < MIN_PARENT_DISTINCT_COUNT
-                    ):
-                        continue
-                    # Re-check null percentage against the full source too;
-                    # profile null percentages may describe only a fast sample.
-                    source_row_count = len(tables[table_name])
-                    source_null_percentage = (
-                        100.0 * (source_row_count - source_non_null) / source_row_count
-                        if source_row_count else 100.0
-                    )
-                    if source_null_percentage > MAX_PARENT_NULL_PCT:
-                        continue
-                    parent_candidates.append((
-                        table_name,
-                        column_name,
-                        ColumnProfile(
-                            name=sampled_profile.name,
-                            inferred_type=sampled_profile.inferred_type,
-                            non_null_count=source_non_null,
-                            unique_count=source_unique,
-                            null_count=source_row_count - source_non_null,
-                            null_percentage=source_null_percentage,
-                            empty_string_count=sampled_profile.empty_string_count,
-                        ),
-                    ))
-                elif _is_parent_candidate(sampled_profile):
-                    parent_candidates.append((table_name, column_name, sampled_profile))
+                source_profile = _source_column_profile(
+                    sampled_profile,
+                    tables[table_name][column_name],
+                    counts_for(table_name, column_name),
+                )
+                if _is_parent_candidate(source_profile):
+                    parent_candidates.append((table_name, column_name, source_profile))
             except Exception:
                 continue  # malformed profiles/columns are safely excluded
 
@@ -373,17 +375,23 @@ def infer_relationships(
                 try:
                     if not _types_compatible(parent_profile.inferred_type, child_profile.inferred_type):
                         continue
-                    if child_profile.unique_count > parent_profile.unique_count * MAX_CHILD_TO_PARENT_DISTINCT_RATIO:
+                    child_counts = counts_for(child_table, child_column)
+                    source_child_profile = _source_column_profile(
+                        child_profile,
+                        tables[child_table][child_column],
+                        child_counts,
+                    )
+                    if source_child_profile.unique_count > parent_profile.unique_count * MAX_CHILD_TO_PARENT_DISTINCT_RATIO:
                         continue
-                    if child_profile.null_percentage > MAX_CHILD_NULL_PCT:
+                    if source_child_profile.null_percentage > MAX_CHILD_NULL_PCT:
                         continue
 
                     evaluated_pairs += 1
                     candidate = _evaluate_pair(
                         parent_table, parent_column, parent_profile,
-                        child_table, child_column, child_profile,
+                        child_table, child_column, source_child_profile,
                         parent_value_counts[(parent_table, parent_column)],
-                        counts_for(child_table, child_column),
+                        child_counts,
                     )
                 except Exception:
                     continue  # one bad pair never aborts the whole inference pass
@@ -484,6 +492,8 @@ def _evaluate_pair(
         "child_distinct_count": child_profile.unique_count,
         "child_null_percentage": child_profile.null_percentage,
         "child_checked_count": containment_result.child_checked_count,
+        "statistics_source": "full_source",
+        "confidence_semantics": "heuristic_score_not_probability",
         "parent_type": parent_profile.inferred_type,
         "child_type": child_profile.inferred_type,
         "score_terms": {
