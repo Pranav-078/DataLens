@@ -277,9 +277,20 @@ def _count_non_missing_values(series: pd.Series) -> Counter[str]:
     return Counter({str(value): int(count) for value, count in counts.items()})
 
 
+def _normalize_identifier(value: str, method: str) -> str:
+    if method == "exact_string":
+        return value
+    if method == "trim_whitespace":
+        return value.strip()
+    if method == "trim_whitespace_casefold":
+        return value.strip().casefold()
+    raise ValueError(f"Unsupported relationship normalization method: {method}")
+
+
 def _compute_containment_cached(
     parent_values: AbstractSet[str] | Counter[str],
     child_counts: Counter[str],
+    normalization_method: str = "exact_string",
 ) -> _ContainmentResult:
     """Compute exact containment from cached distinct values and counts.
 
@@ -299,7 +310,13 @@ def _compute_containment_cached(
         )
 
     child_distinct_count = len(child_counts)
-    orphan_values = [value for value in child_counts if value not in parent_values]
+    normalized_parent_values = {
+        _normalize_identifier(value, normalization_method) for value in parent_values
+    }
+    orphan_values = [
+        value for value in child_counts
+        if _normalize_identifier(value, normalization_method) not in normalized_parent_values
+    ]
     matched_distinct_count = child_distinct_count - len(orphan_values)
     orphan_count = sum(child_counts[value] for value in orphan_values)
     # This is deliberately a distinct-value ratio, not a row-weighted ratio.
@@ -702,36 +719,64 @@ def _evaluate_pair(
     parent_values: AbstractSet[str] | Counter[str],
     child_counts: Counter[str],
 ) -> Optional[RelationshipCandidate]:
-    # Stage 1 — cheap hard gates first, before touching any actual values.
-    containment_result = _compute_containment_cached(parent_values, child_counts)
-
-    if containment_result.containment < MIN_CONTAINMENT:
-        return None
-
     name_sim = name_similarity(parent_table, parent_column, child_table, child_column)
     type_score = type_exactness(parent_profile.inferred_type, child_profile.inferred_type)
     child_missing_percentage = _missing_percentage(child_profile)
     null_rate_score = 1.0 - (child_missing_percentage / 100.0)
+    raw_containment = _compute_containment_cached(parent_values, child_counts, "exact_string")
 
-    confidence = round(
-        CONFIDENCE_WEIGHT_CONTAINMENT * containment_result.containment
-        + CONFIDENCE_WEIGHT_NAME_SIMILARITY * name_sim
-        + CONFIDENCE_WEIGHT_TYPE_EXACTNESS * type_score
-        + CONFIDENCE_WEIGHT_NULL_RATE * null_rate_score,
-        6,
-    )
+    # Formatting normalization is deliberately conservative. Parent keys
+    # must remain unique after the selected transformation; otherwise values
+    # such as "A" and " a " would collapse and create a false key.
+    normalization_penalties = {
+        "exact_string": 0.0,
+        "trim_whitespace": 0.03,
+        "trim_whitespace_casefold": 0.08,
+    }
+    best: tuple[float, str, _ContainmentResult, int] | None = None
+    parent_raw_values = list(parent_values)
+    for method, penalty in normalization_penalties.items():
+        normalized_parent = [_normalize_identifier(value, method) for value in parent_raw_values]
+        if len(set(normalized_parent)) != len(normalized_parent):
+            continue
 
-    if confidence < MIN_CONFIDENCE_TO_REPORT:
+        containment_result = _compute_containment_cached(parent_values, child_counts, method)
+        if containment_result.containment < MIN_CONTAINMENT:
+            continue
+
+        normalized_child_values = {
+            _normalize_identifier(value, method) for value in child_counts
+        }
+        child_normalization_collisions = len(child_counts) - len(normalized_child_values)
+        confidence = round(
+            CONFIDENCE_WEIGHT_CONTAINMENT * containment_result.containment
+            + CONFIDENCE_WEIGHT_NAME_SIMILARITY * name_sim
+            + CONFIDENCE_WEIGHT_TYPE_EXACTNESS * type_score
+            + CONFIDENCE_WEIGHT_NULL_RATE * null_rate_score
+            - penalty,
+            6,
+        )
+        if confidence < MIN_CONFIDENCE_TO_REPORT:
+            continue
+        if best is None or confidence > best[0]:
+            best = (confidence, method, containment_result, child_normalization_collisions)
+
+    if best is None:
         return None
 
+    confidence, normalization_method, containment_result, child_normalization_collisions = best
+    normalization_penalty = normalization_penalties[normalization_method]
+    normalized_child_distinct_count = len({
+        _normalize_identifier(value, normalization_method) for value in child_counts
+    })
     child_uniqueness = (
-        child_profile.unique_count / child_profile.non_null_count
+        normalized_child_distinct_count / child_profile.non_null_count
         if child_profile.non_null_count else 0.0
     )
     relationship_shape = (
         "one_to_one"
         if child_profile.non_null_count > 0
-        and child_profile.unique_count == child_profile.non_null_count
+        and normalized_child_distinct_count == child_profile.non_null_count
         else "one_to_many"
     )
 
@@ -747,21 +792,32 @@ def _evaluate_pair(
         uncertainty_reasons.append("parent_key_contains_missing_values")
     if child_missing_percentage > 0:
         uncertainty_reasons.append("child_column_contains_missing_values")
+    if normalization_method != "exact_string":
+        uncertainty_reasons.append("non_exact_value_normalization_was_required")
+    if normalization_method == "trim_whitespace_casefold":
+        uncertainty_reasons.append("case_insensitive_matching_was_used")
+    if child_normalization_collisions:
+        uncertainty_reasons.append("multiple_child_value_formats_map_to_the_same_normalized_key")
 
+    parent_duplicate_values = sum(1 for count in parent_values.values() if count > 1)
+    parent_duplicate_rows = sum(max(0, count - 1) for count in parent_values.values())
     evidence = {
         "parent_uniqueness": round(parent_profile.unique_count / parent_profile.non_null_count, 6),
         "parent_distinct_count": parent_profile.unique_count,
         "parent_non_null_count": parent_profile.non_null_count,
         "parent_unique_count": parent_profile.unique_count,
-        "parent_duplicate_key_values_count": sum(1 for count in parent_values.values() if count > 1),
-        "parent_duplicate_rows_count": sum(max(0, count - 1) for count in parent_values.values()),
+        "parent_duplicate_key_values_count": parent_duplicate_values,
+        "parent_duplicate_rows_count": parent_duplicate_rows,
         "parent_key_is_unique": parent_profile.unique_count == parent_profile.non_null_count,
+        "parent_key_is_unique_after_normalization": True,
         "parent_null_percentage": parent_profile.null_percentage,
         "parent_missing_percentage": _missing_percentage(parent_profile),
         "parent_null_count": parent_profile.null_count,
         "parent_empty_string_count": parent_profile.empty_string_count,
         "parent_whitespace_only_count": parent_profile.whitespace_only_count,
         "child_distinct_count": child_profile.unique_count,
+        "child_normalized_distinct_count": normalized_child_distinct_count,
+        "child_normalization_collision_count": child_normalization_collisions,
         "child_uniqueness": round(child_uniqueness, 6),
         "child_null_percentage": child_profile.null_percentage,
         "child_missing_percentage": child_missing_percentage,
@@ -790,16 +846,21 @@ def _evaluate_pair(
             parent_profile.non_null_count + parent_profile.null_count
             + parent_profile.empty_string_count + parent_profile.whitespace_only_count
         ),
-        "parent_duplicate_key_count": sum(1 for count in parent_values.values() if count > 1),
+        "parent_duplicate_key_count": parent_duplicate_values,
         "relationship_shape": relationship_shape,
         "cardinality_evidence": {
             "parent_distinct_count": parent_profile.unique_count,
             "child_distinct_count": child_profile.unique_count,
-            "child_duplicate_rows": max(0, containment_result.child_checked_count - child_profile.unique_count),
+            "child_normalized_distinct_count": normalized_child_distinct_count,
+            "child_duplicate_rows": max(0, containment_result.child_checked_count - normalized_child_distinct_count),
             "shape": relationship_shape,
         },
-        "normalization_method": "exact_string",
-        "normalization_collision_count": 0,
+        "normalization_method": normalization_method,
+        "normalization_collision_count": child_normalization_collisions,
+        "parent_normalization_collision_count": 0,
+        "normalization_penalty": normalization_penalty,
+        "raw_value_overlap": raw_containment.containment,
+        "normalized_value_overlap": containment_result.containment,
         "verification_level": (
             "strong_inferred" if confidence >= 0.85
             else "moderate_inferred" if confidence >= 0.65
@@ -819,12 +880,14 @@ def _evaluate_pair(
             "type_exactness_weighted": round(CONFIDENCE_WEIGHT_TYPE_EXACTNESS * type_score, 6),
             "null_rate_score": round(null_rate_score, 6),
             "null_rate_weighted": round(CONFIDENCE_WEIGHT_NULL_RATE * null_rate_score, 6),
+            "normalization_penalty": normalization_penalty,
         },
         "weights_used": {
             "containment": CONFIDENCE_WEIGHT_CONTAINMENT,
             "name_similarity": CONFIDENCE_WEIGHT_NAME_SIMILARITY,
             "type_exactness": CONFIDENCE_WEIGHT_TYPE_EXACTNESS,
             "null_rate": CONFIDENCE_WEIGHT_NULL_RATE,
+            "normalization_penalty": normalization_penalty,
         },
     }
 
