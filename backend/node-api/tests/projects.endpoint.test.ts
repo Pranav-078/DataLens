@@ -263,6 +263,72 @@ describe("GET /projects/:projectId/versions/:versionId/relationships", () => {
   });
 });
 
+describe("PATCH /projects/:projectId/versions/:versionId/relationships/:relationshipId/status", () => {
+  it("persists a user's confirmation for a relationship in the selected version", async () => {
+    const { project, version, relationship } = await seedFullVersion();
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/${relationship.id}/status`)
+      .send({ status: "confirmed" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ relationshipId: relationship.id, status: "confirmed" });
+    expect(db._fake.relationships[0]?.status).toBe("confirmed");
+  });
+
+  it("persists rejection without deleting the inferred evidence", async () => {
+    const { project, version, relationship } = await seedFullVersion();
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/${relationship.id}/status`)
+      .send({ status: "rejected" });
+
+    expect(res.status).toBe(200);
+    expect(db._fake.relationships).toHaveLength(1);
+    expect(db._fake.relationships[0]?.status).toBe("rejected");
+  });
+
+  it("rejects unsupported status values", async () => {
+    const { project, version, relationship } = await seedFullVersion();
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/${relationship.id}/status`)
+      .send({ status: "maybe" });
+
+    expect(res.status).toBe(400);
+    expect(db._fake.relationships[0]?.status).toBe("inferred");
+  });
+
+  it("does not update a relationship through a different project or version", async () => {
+    const { version, relationship } = await seedFullVersion();
+    const otherProject = await db.project.create({ data: { name: "Other" } });
+    const res = await request(app)
+      .patch(`/projects/${otherProject.id}/versions/${version.id}/relationships/${relationship.id}/status`)
+      .send({ status: "confirmed" });
+
+    expect(res.status).toBe(404);
+    expect(db._fake.relationships[0]?.status).toBe("inferred");
+  });
+
+  it("returns 404 when the relationship ID is not part of the selected version", async () => {
+    const { project, version } = await seedFullVersion();
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/not-found/status`)
+      .send({ status: "confirmed" });
+
+    expect(res.status).toBe(404);
+  });
+
+  it("does not allow reviewing relationships before profiling is complete", async () => {
+    const project = await db.project.create({ data: { name: "Pending" } });
+    const version = await db.datasetVersion.create({
+      data: { projectId: project.id, versionNumber: 1, status: "profiling" },
+    });
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/unknown/status`)
+      .send({ status: "confirmed" });
+
+    expect(res.status).toBe(409);
+  });
+});
+
 describe("GET /projects/:projectId/versions/:versionId/quality-score", () => {
   it("returns the computed score with referentialIntegrity preserved", async () => {
     const { project, version } = await seedFullVersion();
