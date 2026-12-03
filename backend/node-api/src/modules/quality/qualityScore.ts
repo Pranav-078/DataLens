@@ -143,18 +143,31 @@ interface ReferentialComputation {
   score: number | null; // null = N/A
   applicable: boolean;
   relationshipCount: number;
+  excludedRelationshipCount: number;
+  excludedRelationships: Array<{
+    parentTable: string;
+    parentColumn: string;
+    childTable: string;
+    childColumn: string;
+    status: string;
+    verificationLevel: unknown;
+    reason: string;
+  }>;
   contributingRelationships: Array<{
     parentTable: string;
     parentColumn: string;
     childTable: string;
     childColumn: string;
     orphanPercentage: number;
+    status: string;
+    verificationLevel: unknown;
   }>;
   reason: string | null; // only set when N/A
 }
 
-/** referentialIntegrity = mean(1 - orphanPercentage/100) over every
- * inferred relationship for this version. N/A (not zero) when there are
+/** referentialIntegrity = mean(1 - orphanPercentage/100) over eligible
+ * inferred or confirmed relationships. Weak, ambiguous and rejected candidates
+ * are excluded until explicitly confirmed. N/A (not zero) when there are
  * no relationships at all — a dataset with no detectable relationships
  * hasn't been shown to have a referential problem, it simply has nothing
  * to check, which is a different thing from "this dimension scored 0". */
