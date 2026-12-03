@@ -5,7 +5,7 @@ import { prisma } from "../../db/prisma.js";
 import { config } from "../../config.js";
 import type { ProfilingDb } from "../../repo/types.js";
 import { inferRelationshipsFromTables } from "../uploads/profilerClient.js";
-import { replaceVersionRelationships } from "../../repo/profilingRepo.js";
+import { replaceVersionRelationships, updateRelationshipReviewAndScore } from "../../repo/profilingRepo.js";
 import {
   getProjectOrThrow,
   getVersionScopedToProject,
@@ -237,18 +237,19 @@ export async function updateVersionRelationshipStatus(req: Request, res: Respons
     return;
   }
 
-  const result = await db.inferredRelationship.updateMany({
-    where: { id: relationshipId, versionId },
-    data: { status },
+  const updated = await updateRelationshipReviewAndScore(db, {
+    versionId,
+    relationshipId,
+    status,
   });
-  if (result.count === 0) {
+  if (!updated) {
     res.status(404).json({
       error: { code: "RELATIONSHIP_NOT_FOUND", message: "Relationship was not found in this dataset version." },
     });
     return;
   }
 
-  res.status(200).json({ versionId, relationshipId, status });
+  res.status(200).json({ versionId, relationshipId, status, qualityScoreRefreshed: true });
 }
 
 // GET /projects/:projectId/versions/:versionId/quality-score
