@@ -79,6 +79,71 @@ npm run dev
 
 Open http://localhost:5173. Vite proxies frontend API requests from `/api` to the Node API at `http://localhost:8000`.
 
+
+### Windows PowerShell setup
+
+Prerequisites:
+- Git
+- Docker Desktop configured to use Linux containers, with Docker Compose v2
+- Node.js 24.x (the Node API declares `>=24 <25`)
+- Python 3.12 if you want to run the profiler tests directly on Windows
+
+From the repository root in PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
+
+Keep this terminal open. In a second PowerShell window, start the frontend:
+
+```powershell
+Set-Location frontend
+npm ci
+npm run dev
+```
+
+Open http://localhost:5173. The API and profiler run in Docker; PostgreSQL remains on the Compose network. Use `db:5432` for service-to-service database connections, not `localhost:5432`.
+
+To run the Python profiler tests directly on Windows:
+
+```powershell
+Set-Location backend/python-engine
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+python -m pytest -q
+```
+
+If PowerShell blocks virtual-environment activation, either use the current-session policy command below (only if permitted by your machine's policy) or invoke the environment's Python executable directly:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+`.venv\Scripts\Activate.ps1
+```
+
+To run Node API checks (with Node.js 24.x):
+
+```powershell
+Set-Location backend/node-api
+npm ci
+npx prisma generate
+npm run build
+npm test
+npm run lint
+```
+
+To build-check the frontend separately:
+
+```powershell
+Set-Location frontend
+npm ci
+npm run build
+```
+
+The commands above document the expected Windows workflow; they have not been executed on a clean Windows machine in this session. If Docker Desktop, Node, or Python reports a version/platform error, capture the exact output before changing dependencies or lockfiles.
+
 ## Main application capabilities
 
 - Multi-file CSV upload, validation and profiling.
