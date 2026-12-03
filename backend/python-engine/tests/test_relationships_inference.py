@@ -480,9 +480,10 @@ class TestPrimaryKeyCandidateDiagnostics:
         profiles = profile(tables)
         candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
 
-        assert candidate["candidate_status"] == "insufficient_evidence"
+        assert candidate["candidate_status"] == "small_lookup_key_candidate"
         assert candidate["is_primary_key_candidate"] is False
-        assert "fewer_than_minimum_20_distinct_values" in candidate["rejection_reasons"]
+        assert candidate["is_small_lookup_candidate"] is True
+        assert "small_lookup_requires_exact_high_confidence_child_match" in candidate["review_notes"]
 
 
 class TestAmbiguousParentCandidates:
