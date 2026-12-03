@@ -84,6 +84,8 @@ class ColumnProfileSummary(BaseModel):
     nullPercentage: float
     distinctCount: int
     uniquenessRatio: Optional[float]  # None when non_null_count is 0 — avoids a divide-by-zero
+    emptyStringCount: int = 0
+    whitespaceOnlyCount: int = 0
 
 
 class TableProfileSummary(BaseModel):
@@ -247,6 +249,8 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
                     uniquenessRatio=(
                         cp.unique_count / cp.non_null_count if cp.non_null_count > 0 else None
                     ),
+                    emptyStringCount=cp.empty_string_count,
+                    whitespaceOnlyCount=cp.whitespace_only_count,
                 )
                 for cp in dp.columns
             ],
