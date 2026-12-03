@@ -341,6 +341,16 @@ class TestNormalizeToken:
         assert _normalize_token("id") != ""
 
 
+class TestVectorizedValueCounts:
+    def test_frequency_counts_preserve_identifier_text_and_exclude_missing_tokens(self):
+        from app.relationships.inference import _count_non_missing_values
+
+        values = pd.Series(["001", "1", "1", "NULL", "", "   ", " A "])
+        counts = _count_non_missing_values(values)
+
+        assert counts == {"001": 1, "1": 2, " A ": 1}
+
+
 class TestMissingValueEvidence:
     def test_empty_and_whitespace_values_are_not_reported_as_null_or_orphans(self):
         parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
