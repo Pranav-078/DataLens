@@ -17,6 +17,7 @@ entirely Node's responsibility (Phase 2 Slice C).
 
 from __future__ import annotations
 
+import csv
 import io
 from time import perf_counter
 from typing import Literal, Optional
@@ -143,17 +144,35 @@ class ProfileRelationshipsResponse(BaseModel):
 
 
 def _load_csv_string(csv_content: str) -> pd.DataFrame:
-    """Matches Phase 1's own io.py reading convention exactly: every cell
-    read as a raw string, with pandas' automatic NA detection disabled.
-    Getting this wrong (e.g. letting pandas coerce "NA"/"" to NaN on load)
-    would silently break Phase 1's own null-vs-empty-string distinction
-    before its detectors ever see the data."""
-    return pd.read_csv(
-        io.StringIO(csv_content),
-        dtype=str,
-        keep_default_na=False,
-        na_filter=False,
-    )
+    """Parse validated CSV text without collapsing distinct blank categories.
+
+    csv.reader is used for the record boundary because pandas'
+    skip_blank_lines=True also skips whitespace-only records, while Node's
+    csv-parse skip_empty_lines=true skips only truly empty records. Building
+    the DataFrame from parsed records preserves quoted empty fields and
+    whitespace-only values as separate source values.
+    """
+    reader = csv.reader(io.StringIO(csv_content, newline=""), strict=True)
+    records: list[list[str]] = []
+    for record in reader:
+        if not record:
+            continue
+        if records and len(record) != len(records[0]):
+            raise ValueError(
+                f"CSV row has {len(record)} fields; expected {len(records[0])}."
+            )
+        records.append(record)
+
+    if not records:
+        raise ValueError("CSV contains no header or data rows.")
+    header = records[0]
+    normalized_headers = [name.strip() for name in header]
+    if len(normalized_headers) != len(set(normalized_headers)):
+        raise ValueError("CSV contains duplicate column names.")
+    if len(records) < 2:
+        raise ValueError("CSV contains a header but no data rows.")
+
+    return pd.DataFrame(records[1:], columns=header, dtype=str)
 
 
 @router.post("/internal/profile/tables", response_model=ProfileTablesResponse)
