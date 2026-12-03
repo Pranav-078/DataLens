@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-RelationshipKey = tuple[str, str, str, str]
+RelationshipKey = tuple[str, ...]
 
 
 def evaluate_relationship_sets(
