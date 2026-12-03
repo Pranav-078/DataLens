@@ -405,6 +405,47 @@ class TestVectorizedValueCounts:
         assert counts == {"001": 1, "1": 2, " A ": 1}
 
 
+class TestConservativeValueNormalization:
+    def test_trim_whitespace_matches_identifiers_without_changing_source_values(self):
+        parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
+        child = pd.DataFrame({"customer_id": [f" C{i:03d} " for i in range(30)]})
+        tables = {"customers": parent, "orders": child}
+        profiles = profile(tables)
+        relationships = infer_relationships(tables, profiles.tables)
+
+        assert len(relationships) == 1
+        relation = relationships[0]
+        assert relation.value_overlap == 1.0
+        assert relation.evidence["raw_value_overlap"] == 0.0
+        assert relation.evidence["normalization_method"] == "trim_whitespace"
+        assert relation.evidence["normalization_penalty"] == 0.03
+        assert relation.orphan_count == 0
+        assert "non_exact_value_normalization_was_required" in relation.evidence["uncertainty_reasons"]
+
+    def test_casefold_matching_is_explicit_and_penalized(self):
+        parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
+        child = pd.DataFrame({"customer_id": [f"c{i:03d}" for i in range(30)]})
+        tables = {"customers": parent, "orders": child}
+        profiles = profile(tables)
+        relationships = infer_relationships(tables, profiles.tables)
+
+        assert len(relationships) == 1
+        relation = relationships[0]
+        assert relation.value_overlap == 1.0
+        assert relation.evidence["raw_value_overlap"] == 0.0
+        assert relation.evidence["normalization_method"] == "trim_whitespace_casefold"
+        assert relation.evidence["normalization_penalty"] == 0.08
+        assert "case_insensitive_matching_was_used" in relation.evidence["uncertainty_reasons"]
+
+    def test_leading_zero_identifiers_are_never_numerically_coerced(self):
+        parent = pd.DataFrame({"customer_id": [f"{i:03d}" for i in range(30)]})
+        child = pd.DataFrame({"customer_id": [str(i) for i in range(30)]})
+        tables = {"customers": parent, "orders": child}
+        profiles = profile(tables)
+
+        assert infer_relationships(tables, profiles.tables) == []
+
+
 class TestMissingValueEvidence:
     def test_empty_and_whitespace_values_are_not_reported_as_null_or_orphans(self):
         parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
