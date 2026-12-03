@@ -50,6 +50,11 @@ labels; accuracy claims cannot.
 
 ## Metric semantics
 
+- Strict primary-key candidates require a supported identifier type, at least
+  20 distinct values, exact uniqueness and zero null/empty/whitespace values.
+  Nullable but otherwise unique columns are reported separately as reference-key
+  candidates; duplicate and low-evidence columns include explicit rejection
+  reasons. Candidate confidence is a heuristic score, not a probability.
 - Distinct-value containment is the proportion of distinct non-missing child
   identifiers that match a unique parent key.
 - Orphan rows are counted by child row; distinct orphan values are reported
