@@ -485,13 +485,21 @@ def _evaluate_pair(
     if confidence < MIN_CONFIDENCE_TO_REPORT:
         return None
 
+    child_uniqueness = (
+        child_profile.unique_count / child_profile.non_null_count
+        if child_profile.non_null_count else 0.0
+    )
+    relationship_shape = "one_to_one" if child_uniqueness >= MIN_PARENT_UNIQUENESS else "one_to_many"
+
     evidence = {
         "parent_uniqueness": round(parent_profile.unique_count / parent_profile.non_null_count, 6),
         "parent_distinct_count": parent_profile.unique_count,
         "parent_null_percentage": parent_profile.null_percentage,
         "child_distinct_count": child_profile.unique_count,
+        "child_uniqueness": round(child_uniqueness, 6),
         "child_null_percentage": child_profile.null_percentage,
         "child_checked_count": containment_result.child_checked_count,
+        "relationship_shape": relationship_shape,
         "statistics_source": "full_source",
         "confidence_semantics": "heuristic_score_not_probability",
         "parent_type": parent_profile.inferred_type,
