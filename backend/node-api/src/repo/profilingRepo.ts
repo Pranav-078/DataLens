@@ -225,16 +225,25 @@ export async function persistProfilingOutcome(
     for (const rel of params.relationships) {
       const parentTableId = params.tableIdByName[rel.parent_table];
       const childTableId = params.tableIdByName[rel.child_table];
-      const parentColumnId = columnIdByTableAndName[`${rel.parent_table}\u0000${rel.parent_column}`];
-      const childColumnId = columnIdByTableAndName[`${rel.child_table}\u0000${rel.child_column}`];
+      const parentColumnNames = rel.parent_columns?.length ? rel.parent_columns : [rel.parent_column];
+      const childColumnNames = rel.child_columns?.length ? rel.child_columns : [rel.child_column];
+      const parentColumnIds = parentColumnNames.map((name) => {
+        const id = columnIdByTableAndName[rel.parent_table + "\\u0000" + name];
+        if (!id) throw new Error("Missing parent column metadata: " + rel.parent_table + "." + name);
+        return id;
+      });
+      const childColumnIds = childColumnNames.map((name) => {
+        const id = columnIdByTableAndName[rel.child_table + "\\u0000" + name];
+        if (!id) throw new Error("Missing child column metadata: " + rel.child_table + "." + name);
+        return id;
+      });
+      const parentColumnId = parentColumnIds[0];
+      const childColumnId = childColumnIds[0];
 
-      // Defensive, same spirit as the `if (!tableId) continue` above: a
-      // relationship referencing a table/column Node never created a row
-      // for should never happen (Python only ever sees what Node sent
-      // it), but a resolution failure here must never silently corrupt a
-      // persisted relationship with a missing/fabricated ID.
+      // Singular IDs remain the first ordered components for legacy readers;
+      // JSON arrays persist the full composite mapping.
       if (!parentTableId || !childTableId || !parentColumnId || !childColumnId) {
-        continue;
+        throw new Error("Cannot persist relationship with incomplete metadata: " + rel.parent_table + " -> " + rel.child_table);
       }
 
       const input: CreateInferredRelationshipInput = {
@@ -243,6 +252,8 @@ export async function persistProfilingOutcome(
         parentColumnId,
         childTableId,
         childColumnId,
+        parentColumnIds,
+        childColumnIds,
         confidence: rel.confidence,
         confidenceBand: rel.confidence_band,
         status: rel.status,
@@ -318,11 +329,22 @@ export async function replaceVersionRelationships(
     const previousRelationships = await tx.inferredRelationship.findMany({
       where: { versionId: params.versionId },
     });
+    const relationshipIdentity = (
+      parentTableId: string,
+      parentColumnIds: string[],
+      childTableId: string,
+      childColumnIds: string[],
+    ) => [parentTableId, parentColumnIds.join("\\u0001"), childTableId, childColumnIds.join("\\u0001")].join("\\u0000");
     const reviewedStatusByKey = new Map<string, string>(
       previousRelationships
         .filter((rel) => rel.status === "confirmed" || rel.status === "rejected")
         .map((rel) => [
-          [rel.parentTableId, rel.parentColumnId, rel.childTableId, rel.childColumnId].join("\u0000"),
+          relationshipIdentity(
+            rel.parentTableId,
+            rel.parentColumnIds?.length ? rel.parentColumnIds : [rel.parentColumnId],
+            rel.childTableId,
+            rel.childColumnIds?.length ? rel.childColumnIds : [rel.childColumnId],
+          ),
           rel.status,
         ] as const)
     );
@@ -332,12 +354,22 @@ export async function replaceVersionRelationships(
     for (const rel of params.relationships) {
       const parentTableId = tableIdByName.get(rel.parent_table);
       const childTableId = tableIdByName.get(rel.child_table);
-      const parentColumnId = columnIdByTableAndName.get(`${rel.parent_table}\u0000${rel.parent_column}`);
-      const childColumnId = columnIdByTableAndName.get(`${rel.child_table}\u0000${rel.child_column}`);
+      const parentColumnNames = rel.parent_columns?.length ? rel.parent_columns : [rel.parent_column];
+      const childColumnNames = rel.child_columns?.length ? rel.child_columns : [rel.child_column];
+      const parentColumnIds = parentColumnNames.map((name) => {
+        const id = columnIdByTableAndName.get(rel.parent_table + "\\u0000" + name);
+        if (!id) throw new Error("Cannot persist inferred relationship: missing parent column " + rel.parent_table + "." + name);
+        return id;
+      });
+      const childColumnIds = childColumnNames.map((name) => {
+        const id = columnIdByTableAndName.get(rel.child_table + "\\u0000" + name);
+        if (!id) throw new Error("Cannot persist inferred relationship: missing child column " + rel.child_table + "." + name);
+        return id;
+      });
+      const parentColumnId = parentColumnIds[0];
+      const childColumnId = childColumnIds[0];
       if (!parentTableId || !childTableId || !parentColumnId || !childColumnId) {
-        throw new Error(
-          `Cannot persist inferred relationship ${rel.parent_table}.${rel.parent_column} -> ${rel.child_table}.${rel.child_column}: table or column metadata is missing`
-        );
+        throw new Error("Cannot persist inferred relationship " + rel.parent_table + " -> " + rel.child_table + ": table or column metadata is missing");
       }
       const input: CreateInferredRelationshipInput = {
         versionId: params.versionId,
@@ -345,10 +377,12 @@ export async function replaceVersionRelationships(
         parentColumnId,
         childTableId,
         childColumnId,
+        parentColumnIds,
+        childColumnIds,
         confidence: rel.confidence,
         confidenceBand: rel.confidence_band,
         status: reviewedStatusByKey.get(
-          [parentTableId, parentColumnId, childTableId, childColumnId].join("\u0000")
+          relationshipIdentity(parentTableId, parentColumnIds, childTableId, childColumnIds)
         ) ?? rel.status,
         valueOverlap: rel.value_overlap,
         orphanCount: rel.orphan_count,
