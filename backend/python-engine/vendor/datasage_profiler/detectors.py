@@ -167,7 +167,7 @@ class StructuralColumnDetector:
     def detect(self, context: DetectorContext) -> List[Issue]:
         frame = context.frame
         findings: List[Issue] = []
-        hash_groups: Dict[str, List[str]] = defaultdict(list)
+        candidate_groups: Dict[tuple, List[str]] = defaultdict(list)
 
         original_headers = frame.attrs.get("original_headers", [])
         for position in frame.attrs.get("empty_header_positions", []):
@@ -183,7 +183,10 @@ class StructuralColumnDetector:
                     description=f"Column at position {position + 1} has an empty or whitespace-only header.",
                     detector=self.name,
                     confidence=1.0,
-                    details={"column_position": position, "original_header": original_headers[position] if position < len(original_headers) else ""},
+                    details={
+                        "column_position": position,
+                        "original_header": original_headers[position] if position < len(original_headers) else "",
+                    },
                 )
             )
 
@@ -265,51 +268,68 @@ class StructuralColumnDetector:
                 )
                 continue
 
-            # Constant and empty columns are reported above; hashing them again
-            # would duplicate the same structural finding.
             if profile.unique_count < 2:
                 continue
 
-            try:
-                hashed = pd.util.hash_pandas_object(series, index=False)
-            except (TypeError, ValueError):
-                # JSON-like columns may contain unhashable nested values.
-                # repr is only a candidate hash; Series.equals verifies exact
-                # equality before any duplicate-column finding is emitted.
-                hashed = pd.util.hash_pandas_object(series.map(repr), index=False)
-            digest = hashlib.blake2b(
-                hashed.to_numpy().tobytes(), digest_size=16
-            ).hexdigest()
-
-            representatives = hash_groups[digest]
-            duplicate_of = next(
-                (candidate for candidate in representatives
-                 if frame[candidate].equals(series)),
-                None,
+            # Identical columns must share these full-source statistics. Use
+            # them as a cheap prefilter so hashing is only performed when at
+            # least two columns could plausibly be duplicates.
+            signature = (
+                profile.inferred_type,
+                profile.non_null_count,
+                profile.unique_count,
+                profile.null_count,
+                profile.empty_string_count,
+                profile.whitespace_only_count,
             )
-            if duplicate_of is None:
-                representatives.append(name)
+            candidate_groups[signature].append(name)
+
+        for candidate_columns in candidate_groups.values():
+            if len(candidate_columns) < 2:
                 continue
+            hash_groups: Dict[str, List[str]] = defaultdict(list)
+            for name in candidate_columns:
+                series = frame[name]
+                try:
+                    hashed = pd.util.hash_pandas_object(series, index=False)
+                except (TypeError, ValueError):
+                    # JSON-like columns may contain unhashable nested values.
+                    # repr is only a candidate hash; Series.equals verifies exact
+                    # equality before any duplicate-column finding is emitted.
+                    hashed = pd.util.hash_pandas_object(series.map(repr), index=False)
+                digest = hashlib.blake2b(
+                    hashed.to_numpy().tobytes(), digest_size=16
+                ).hexdigest()
 
-            findings.append(
-                _issue(
-                    issue_type="duplicate_column",
-                    severity="warning",
-                    table=context.table,
-                    column=name,
-                    description=(
-                        f"Column '{name}' contains exactly the same values as "
-                        f"'{duplicate_of}'."
-                    ),
-                    detector=self.name,
-                    confidence=1.0,
-                    details={
-                        "duplicate_of": duplicate_of,
-                        "row_count": int(len(frame)),
-                        "comparison": "exact_series_equality_after_hash_prefilter",
-                    },
+                representatives = hash_groups[digest]
+                duplicate_of = next(
+                    (candidate for candidate in representatives
+                     if frame[candidate].equals(series)),
+                    None,
                 )
-            )
+                if duplicate_of is None:
+                    representatives.append(name)
+                    continue
+
+                findings.append(
+                    _issue(
+                        issue_type="duplicate_column",
+                        severity="warning",
+                        table=context.table,
+                        column=name,
+                        description=(
+                            f"Column '{name}' contains exactly the same values as "
+                            f"'{duplicate_of}'."
+                        ),
+                        detector=self.name,
+                        confidence=1.0,
+                        details={
+                            "duplicate_of": duplicate_of,
+                            "row_count": int(len(frame)),
+                            "comparison": "exact_series_equality_after_hash_prefilter",
+                        },
+                    )
+                )
 
         return findings
 
