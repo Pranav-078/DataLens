@@ -152,8 +152,10 @@ async function rerankCandidates(question: string, candidates: RankedChunk[]): Pr
       return { chunks: candidates, applied: false };
     }
     return { chunks: applyRerankOrder(candidates, parsed as string[]), applied: true };
-  } catch {
-    // Reranking is an enhancement, not a single point of failure.
+  } catch (error) {
+    // Reranking is an enhancement, not a single point of failure. Record
+    // provider failures so fallback behavior is visible to operators.
+    console.warn("[AI] RAG reranking failed; using hybrid retrieval order.", error);
     return { chunks: candidates, applied: false };
   }
 }
@@ -330,11 +332,15 @@ async function runAgentTool(tool: string, projectId: string, versionId?: string)
   if (!version) return { message: "The selected dataset version does not belong to this project." };
 
   if (tool === "quality_issues") {
-    const issues = await prisma.qualityIssue.findMany({
-      where: { versionId }, take: 30,
-      select: { issueType: true, dimension: true, severity: true, title: true, description: true, affectedRows: true, totalRows: true, affectedPercentage: true, suggestedAction: true },
-    });
-    return { tool, count: issues.length, issues };
+    const where = { versionId };
+    const [totalCount, issues] = await Promise.all([
+      prisma.qualityIssue.count({ where }),
+      prisma.qualityIssue.findMany({
+        where, take: 30,
+        select: { issueType: true, dimension: true, severity: true, title: true, description: true, affectedRows: true, totalRows: true, affectedPercentage: true, suggestedAction: true },
+      }),
+    ]);
+    return { tool, totalCount, returnedCount: issues.length, truncated: totalCount > issues.length, issues };
   }
   if (tool === "schema") {
     const tables = await prisma.datasetTable.findMany({
@@ -344,15 +350,19 @@ async function runAgentTool(tool: string, projectId: string, versionId?: string)
     return { tool, tables };
   }
   if (tool === "relationships") {
-    const relationships = await prisma.inferredRelationship.findMany({
-      where: { versionId }, take: 50,
-      select: {
-        confidence: true, confidenceBand: true, orphanCount: true, orphanPercentage: true,
-        parentTable: { select: { tableName: true } }, parentColumn: { select: { columnName: true } },
-        childTable: { select: { tableName: true } }, childColumn: { select: { columnName: true } },
-      },
-    });
-    return { tool, relationships };
+    const where = { versionId };
+    const [totalCount, relationships] = await Promise.all([
+      prisma.inferredRelationship.count({ where }),
+      prisma.inferredRelationship.findMany({
+        where, take: 50,
+        select: {
+          confidence: true, confidenceBand: true, orphanCount: true, orphanPercentage: true,
+          parentTable: { select: { tableName: true } }, parentColumn: { select: { columnName: true } },
+          childTable: { select: { tableName: true } }, childColumn: { select: { columnName: true } },
+        },
+      }),
+    ]);
+    return { tool, totalCount, returnedCount: relationships.length, truncated: totalCount > relationships.length, relationships };
   }
   if (tool === "quality_score") {
     return { tool, score: await prisma.qualityScore.findUnique({ where: { versionId } }) };
