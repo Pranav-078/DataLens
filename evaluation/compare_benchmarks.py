@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Compare identical DataLens benchmark reports from main and a feature branch."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+
+TIMING_KEYS = (
+    "csv_load_once",
+    "profiling_median",
+    "relationship_inference_median",
+    "profile_plus_inference_median",
+)
+
+
+def load(path: Path) -> dict[str, Any]:
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if report.get("benchmark") != "DataLens profiling and relationship inference":
+        raise ValueError(f"Unexpected benchmark report: {path}")
+    return report
+
+
+def delta_percent(before: float | int | None, after: float | int | None) -> float | None:
+    if before is None or after is None or before == 0:
+        return None
+    return round((float(after) - float(before)) / float(before) * 100, 2)
+
+
+def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    if before["dataset"] != after["dataset"]:
+        raise ValueError("Baseline and candidate reports do not describe identical datasets.")
+    before_timings = before["timings_ms"]
+    after_timings = after["timings_ms"]
+    timings = {
+        key: {
+            "baseline": before_timings[key],
+            "candidate": after_timings[key],
+            "change_percent": delta_percent(before_timings[key], after_timings[key]),
+            "interpretation": "lower_is_better",
+        }
+        for key in TIMING_KEYS
+    }
+
+    before_memory = before.get("memory", {}).get("python_traced_peak_bytes")
+    after_memory = after.get("memory", {}).get("python_traced_peak_bytes")
+    return {
+        "comparison": "DataLens main versus feature branch",
+        "dataset": after["dataset"],
+        "baseline_environment": before["environment"],
+        "candidate_environment": after["environment"],
+        "timings_ms": timings,
+        "python_traced_peak_memory": {
+            "baseline_bytes": before_memory,
+            "candidate_bytes": after_memory,
+            "change_percent": delta_percent(before_memory, after_memory),
+            "measurement_limit": (
+                "Python-traced allocations only; this is not process RSS and may not "
+                "include all native NumPy/Pandas buffers."
+            ),
+        },
+        "relationship_output": {
+            "baseline_count": before["results"]["relationship_count"],
+            "candidate_count": after["results"]["relationship_count"],
+            "exactly_equal": before["results"]["relationships"] == after["results"]["relationships"],
+            "baseline_deterministic": before["results"]["deterministic_relationship_output"],
+            "candidate_deterministic": after["results"]["deterministic_relationship_output"],
+        },
+        "note": (
+            "This is a measured comparison on the same CI runner and checked-in fixture. "
+            "It is not an Olist or production workload benchmark."
+        ),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", required=True, type=Path)
+    parser.add_argument("--candidate", required=True, type=Path)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+
+    report = compare(load(args.baseline), load(args.candidate))
+    rendered = json.dumps(report, indent=2)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
