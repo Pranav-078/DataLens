@@ -119,6 +119,8 @@ export interface PrimaryKeyCandidate {
   duplicate_rows_count: number;
   rejection_reasons: string[];
   statistics_source: string;
+  type_inference_source: string;
+  profile_mode: "fast" | "full";
 }
 
 export interface ProfileTablesResponse {
