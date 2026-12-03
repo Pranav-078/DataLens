@@ -310,20 +310,23 @@ export function RelationshipsPage({ projectId, versionId }) {
 
   useEffect(() => { load(); }, [projectId, versionId]);
 
-  const summary = useMemo(() => ({
-    relationships: items.length,
-    tables: tables.length,
-    orphans: items.reduce((sum, item) => sum + n(item.orphanCount), 0),
-    confidence: items.length ? items.reduce((sum, item) => sum + n(item.confidence), 0) / items.length : 0,
-    columns: tables.reduce((sum, table) => sum + (table.columns?.length || 0), 0),
-  }), [items, tables]);
-
   const visible = useMemo(() => items.filter(item => {
     const haystack = [item.parentTable, item.parentColumn, item.childTable, item.childColumn].join(" ").toLowerCase();
     const matchesTable = !focusedTable || item.parentTable === focusedTable || item.childTable === focusedTable;
     return haystack.includes(search.toLowerCase()) && matchesTable &&
       (filter === "all" || (filter === "high" ? bandClass(item.confidenceBand) === "high" : n(item.orphanCount) > 0));
   }), [items, focusedTable, search, filter]);
+
+  const summary = useMemo(() => ({
+    relationships: items.length,
+    tables: tables.length,
+    // Keep the orphan KPI aligned with the active table/search/filter scope.
+    // The inspector is scoped to one selected relationship; the dashboard
+    // metric represents the sum across currently visible relationships.
+    orphans: visible.reduce((sum, item) => sum + n(item.orphanCount), 0),
+    confidence: items.length ? items.reduce((sum, item) => sum + n(item.confidence), 0) / items.length : 0,
+    columns: tables.reduce((sum, table) => sum + (table.columns?.length || 0), 0),
+  }), [items, tables, visible]);
 
   useEffect(() => {
     if (visible.length && !visible.some(item => String(item.id) === String(selected))) setSelected(String(visible[0].id));
@@ -344,7 +347,7 @@ export function RelationshipsPage({ projectId, versionId }) {
       <Metric title="INFERRED RELATIONSHIPS" value={count(summary.relationships)} note="Candidate links detected"/>
       <Metric title="TABLES ANALYZED" value={count(summary.tables)} note={count(summary.columns) + " columns profiled"}/>
       <Metric title="AVERAGE CONFIDENCE" value={percent(summary.confidence)} note="Mean inference confidence"/>
-      <Metric title="ORPHAN VALUES" value={count(summary.orphans)} note="Unmatched child values" tone={summary.orphans ? "warning" : "success"}/>
+      <Metric title="VISIBLE ORPHAN VALUES" value={count(summary.orphans)} note="Unmatched child rows across visible links" tone={summary.orphans ? "warning" : "success"}/>
     </div>
 
     <div className="rel-explorer-toolbar">
