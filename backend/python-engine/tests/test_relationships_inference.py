@@ -436,4 +436,20 @@ class TestFullSourceParentValidation:
         assert rel.evidence["statistics_source"] == "full_source"
         assert rel.evidence["child_null_percentage"] == pytest.approx(10.0)
         assert rel.evidence["child_checked_count"] == 90
+        assert rel.evidence["relationship_shape"] == "one_to_many"
 
+
+
+    def test_exactly_unique_child_values_are_classified_one_to_one(self):
+        customers = make_customers(30)
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(25)],
+            "customer_id": list(customers["id"])[:25],
+        })
+        tables = {"customers": customers, "orders": orders}
+        result = profile(tables)
+        [rel] = [
+            item for item in infer_relationships(tables, result.tables)
+            if item.child_table == "orders" and item.child_column == "customer_id"
+        ]
+        assert rel.evidence["relationship_shape"] == "one_to_one"
