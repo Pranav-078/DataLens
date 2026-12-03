@@ -133,6 +133,29 @@ npm run build
 See [docs/architecture.md](docs/architecture.md), [docs/authentication.md](docs/authentication.md) and [backend/node-api/src/modules/ai/README.md](backend/node-api/src/modules/ai/README.md) for architecture, account security and RAG implementation details.
 
 
+### Benchmark relationship inference
+
+Measure CSV loading, profiling, and relationship inference separately on a
+multi-table directory containing one CSV per table:
+
+```bash
+make benchmark-relationships
+```
+
+To benchmark another dataset or repeat the measurement more times:
+
+```bash
+backend/python-engine/.venv/bin/python evaluation/relationship_benchmark.py \
+  --dataset-dir /path/to/your/csv-folder --repeat 7 --output benchmark.json
+```
+
+The report includes dataset size, per-stage timing samples and medians,
+relationship evidence, and whether the output stayed deterministic across
+runs. Timings are machine- and dataset-dependent; compare runs on the same
+machine with the same data. Accuracy is validated separately against the
+checked-in relationship ground truth by the Python profiler tests.
+
+
 ## Production deployment
 
 A hardened production-only Compose stack, reverse-proxy configuration, restricted runtime database role and deployment runbook are maintained separately from the local development stack. See [docs/production-deployment.md](docs/production-deployment.md) and [`.env.production.example`](.env.production.example). Do not expose the development Compose file to the public internet.
