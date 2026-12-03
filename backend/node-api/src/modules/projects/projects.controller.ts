@@ -185,6 +185,27 @@ export async function getVersionRelationships(req: Request, res: Response) {
   }
   const manyToManyRelationships = [...manyToManyById.values()]
     .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const primaryKeyCandidates = tables.flatMap(table => table.columns.map(column => {
+    const evidence = column.pkCandidateEvidence && typeof column.pkCandidateEvidence === "object"
+      ? column.pkCandidateEvidence as Record<string, unknown>
+      : {};
+    return {
+      tableName: table.tableName,
+      columnName: column.columnName,
+      candidateStatus: typeof evidence.candidate_status === "string"
+        ? evidence.candidate_status
+        : column.isPkCandidate ? "primary_key_candidate" : "not_evaluated",
+      isPrimaryKeyCandidate: Boolean(column.isPkCandidate),
+      isReferenceKeyCandidate: Boolean(evidence.is_reference_key_candidate),
+      confidence: column.pkConfidence === null || column.pkConfidence === undefined
+        ? null
+        : Number(column.pkConfidence),
+      rejectionReasons: Array.isArray(evidence.rejection_reasons)
+        ? evidence.rejection_reasons
+        : [],
+      evidence,
+    };
+  }));
   res.status(200).json({
     versionId,
     tables: tables.map(t => ({
@@ -192,10 +213,17 @@ export async function getVersionRelationships(req: Request, res: Response) {
       columns: t.columns.map(c => ({
         id: c.id, columnName: c.columnName, inferredType: c.inferredType,
         isPkCandidate: c.isPkCandidate, pkConfidence: c.pkConfidence,
+        pkCandidateEvidence: c.pkCandidateEvidence,
+        nonMissingCount: c.statistics?.nonMissingCount ?? 0,
+        nullCount: c.statistics?.nullCount ?? 0,
+        emptyStringCount: c.statistics?.emptyStringCount ?? 0,
+        whitespaceOnlyCount: c.statistics?.whitespaceOnlyCount ?? 0,
+        distinctCount: c.statistics?.distinctCount ?? 0,
         uniquenessRatio: c.statistics?.uniquenessRatio ?? null,
       })),
     })),
     manyToManyRelationships,
+    primaryKeyCandidates,
     relationships: relationships.map((r) => ({
       id: r.id, parentTable: r.parentTableName, parentColumn: r.parentColumnName,
       childTable: r.childTableName, childColumn: r.childColumnName,
@@ -245,6 +273,7 @@ export async function rebuildVersionRelationships(req: Request, res: Response) {
     tableCount: result.tableCount,
     relationshipCount: result.relationships.length,
     manyToManyRelationships: result.manyToManyRelationships ?? [],
+    primaryKeyCandidates: result.primaryKeyCandidates ?? [],
     message: result.relationships.length
       ? `Rebuilt ${result.relationships.length} relationship(s) from saved CSV files.`
       : "Rebuild completed. No relationships met the current confidence and containment thresholds.",
