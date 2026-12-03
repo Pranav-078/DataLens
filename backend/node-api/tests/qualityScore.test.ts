@@ -156,6 +156,38 @@ describe("computeQualityScore — referential integrity", () => {
     expect(breakdown.dimensions.referentialIntegrity.contributingRelationships[0].status).toBe("confirmed");
   });
 
+  it("excludes weak and ambiguous inferred candidates until a user confirms them", () => {
+    const result = computeQualityScore([], [
+      relationship({
+        orphan_percentage: 100,
+        evidence: { verification_level: "weak_inferred" },
+      }),
+      relationship({
+        orphan_percentage: 10,
+        evidence: { verification_level: "strong_inferred" },
+      }),
+      relationship({
+        orphan_percentage: 90,
+        evidence: { verification_level: "ambiguous_inferred" },
+      }),
+    ]);
+    expect(result.referentialIntegrity).toBe(90);
+    const breakdown = result.calculationBreakdown as any;
+    expect(breakdown.dimensions.referentialIntegrity.relationshipCount).toBe(1);
+    expect(breakdown.dimensions.referentialIntegrity.excludedRelationshipCount).toBe(2);
+  });
+
+  it("includes a weak candidate after explicit user confirmation", () => {
+    const result = computeQualityScore([], [
+      relationship({
+        status: "confirmed",
+        orphan_percentage: 10,
+        evidence: { verification_level: "weak_inferred" },
+      }),
+    ]);
+    expect(result.referentialIntegrity).toBe(90);
+  });
+
   it("returns N/A when every inferred relationship has been rejected", () => {
     const result = computeQualityScore([], [
       relationship({ status: "rejected", orphan_percentage: 100 }),
