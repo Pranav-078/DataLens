@@ -89,6 +89,12 @@ def compare(
             "baseline_deterministic": before["results"]["deterministic_relationship_output"],
             "candidate_deterministic": after["results"]["deterministic_relationship_output"],
         },
+        "many_to_many_feature": {
+            "baseline_supported": "many_to_many_count" in before["results"],
+            "baseline_count": before["results"].get("many_to_many_count"),
+            "candidate_count": after["results"].get("many_to_many_count", 0),
+            "candidate_relationships": after["results"].get("many_to_many_relationships", []),
+        },
         "note": (
             "This is a measured comparison on the same CI runner and checked-in fixture. "
             "It is not an Olist or production workload benchmark."
