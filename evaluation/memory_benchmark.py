@@ -27,6 +27,10 @@ def main() -> int:
 
     from app.api.profile_tables import _load_csv_string
     from app.relationships.inference import infer_relationships
+    try:
+        from app.relationships.inference import infer_many_to_many_relationships
+    except ImportError:
+        infer_many_to_many_relationships = None
     from datasage_profiler.engine import DataProfiler
 
     tracemalloc.start()
@@ -45,6 +49,11 @@ def main() -> int:
 
     inference_started = time.perf_counter()
     relationships = infer_relationships(tables, profiles.tables)
+    many_to_many = (
+        infer_many_to_many_relationships(tables, relationships)
+        if infer_many_to_many_relationships is not None
+        else []
+    )
     inference_ms = (time.perf_counter() - inference_started) * 1000
 
     current_bytes, peak_bytes = tracemalloc.get_traced_memory()
@@ -76,6 +85,8 @@ def main() -> int:
             ),
         },
         "relationship_count": len(relationships),
+        "many_to_many_count": len(many_to_many),
+        "many_to_many_relationships": many_to_many,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + chr(10), encoding="utf-8")
