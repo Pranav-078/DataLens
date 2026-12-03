@@ -34,7 +34,7 @@ Successful jobs:
 - React production build
 - Production Compose validation, image builds and smoke tests
 
-The Python dependency-lock refresh job was **skipped**, as expected for the pull-request event. This successful run predates the latest follow-up commits below, so the newest code and documentation changes—including the timeout fix—still require a fresh CI run. No workflow run or status check is currently visible for the latest branch head.
+The Python dependency-lock refresh job was **skipped**, as expected for the pull-request event. This successful run predates the latest follow-up commits below, so the newest code and documentation changes—including the timeout fix—still require a fresh CI run. No workflow run or status check is currently visible for the latest branch head. A clean repository clone and full test run could not be performed in this environment because outbound DNS access to GitHub is unavailable; the connected GitHub source was still reviewed directly.
 
 ## Latest follow-up commits
 
@@ -45,6 +45,8 @@ The Python dependency-lock refresh job was **skipped**, as expected for the pull
 - `13b948ba8be39c5d21c28f2755e9681fd21e596a` — audit evidence and implementation status update.
 - `97ea32704c2162b809059a91a7ccadde5e9c7583` — keep profiler timeout active through response-body parsing.
 - `01e07dbfca463bb0586ff3c5ce5d606827b1758a` — stalled response-body timeout regression test.
+- `1b221c68c67c8f01930c46dc04772e45b90f7ce1` — classify any aborted fetch/body read as a timeout using the abort signal.
+- A local Node built-in fetch smoke test (Node v22.16.0 in this environment) confirmed that aborting after response headers rejects `response.json()` with `AbortError`. This verifies the runtime behavior used by the fix, but is not a substitute for the repository's Node 24 test suite.
 
 ## Accuracy and design limitations — still open
 
