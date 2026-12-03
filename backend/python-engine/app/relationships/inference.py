@@ -332,15 +332,24 @@ def infer_relationships(
             value_counts_cache[key] = _count_non_missing_values(tables[table_name][column_name])
         return value_counts_cache[key]
 
+    source_profiles_cache: dict[tuple[str, str], ColumnProfile] = {}
+
+    def source_profile_for(table_name: str, column_name: str) -> ColumnProfile:
+        """Return exact source statistics, materialized only once per column."""
+        key = (table_name, column_name)
+        if key not in source_profiles_cache:
+            source_profiles_cache[key] = _source_column_profile(
+                profiles_by_table[table_name][column_name],
+                tables[table_name][column_name],
+                counts_for(table_name, column_name),
+            )
+        return source_profiles_cache[key]
+
     parent_candidates: list[tuple[str, str, ColumnProfile]] = []
     for table_name, columns in profiles_by_table.items():
-        for column_name, sampled_profile in columns.items():
+        for column_name in columns:
             try:
-                source_profile = _source_column_profile(
-                    sampled_profile,
-                    tables[table_name][column_name],
-                    counts_for(table_name, column_name),
-                )
+                source_profile = source_profile_for(table_name, column_name)
                 if _is_parent_candidate(source_profile):
                     parent_candidates.append((table_name, column_name, source_profile))
             except Exception:
@@ -376,11 +385,7 @@ def infer_relationships(
                     if not _types_compatible(parent_profile.inferred_type, child_profile.inferred_type):
                         continue
                     child_counts = counts_for(child_table, child_column)
-                    source_child_profile = _source_column_profile(
-                        child_profile,
-                        tables[child_table][child_column],
-                        child_counts,
-                    )
+                    source_child_profile = source_profile_for(child_table, child_column)
                     if source_child_profile.unique_count > parent_profile.unique_count * MAX_CHILD_TO_PARENT_DISTINCT_RATIO:
                         continue
                     if source_child_profile.null_percentage > MAX_CHILD_NULL_PCT:
