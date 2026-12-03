@@ -62,6 +62,7 @@ def run_once(tables: dict[str, pd.DataFrame]) -> dict[str, Any]:
 
     relationship_started = time.perf_counter()
     relationships = infer_relationships(tables, profiles.tables)
+    many_to_many = infer_many_to_many_relationships(tables, relationships)
     relationship_ms = (time.perf_counter() - relationship_started) * 1000
 
     relationship_rows = []
@@ -87,6 +88,8 @@ def run_once(tables: dict[str, pd.DataFrame]) -> dict[str, Any]:
         "profile_and_inference_ms": round(profile_ms + relationship_ms, 3),
         "relationship_count": len(relationships),
         "relationships": relationship_rows,
+        "many_to_many_count": len(many_to_many),
+        "many_to_many_relationships": many_to_many,
     }
 
 
