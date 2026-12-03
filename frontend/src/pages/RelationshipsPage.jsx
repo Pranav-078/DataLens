@@ -353,9 +353,8 @@ export function RelationshipsPage({ projectId, versionId }) {
   const summary = useMemo(() => ({
     relationships: items.length,
     tables: tables.length,
-    // Keep the orphan KPI aligned with the active table/search/filter scope.
-    // The inspector is scoped to one selected relationship; the dashboard
-    // metric represents the sum across currently visible relationships.
+    // Count affected links, not summed orphan rows, so the same child row
+    // cannot be double-counted across different relationship candidates.
     relationshipsWithOrphans: visible.filter(item => n(item.orphanCount) > 0).length,
     confidence: items.length ? items.reduce((sum, item) => sum + n(item.confidence), 0) / items.length : 0,
     columns: tables.reduce((sum, table) => sum + (table.columns?.length || 0), 0),
