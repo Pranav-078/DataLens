@@ -119,6 +119,8 @@ class PrimaryKeyCandidatePayload(BaseModel):
     duplicate_rows_count: int
     rejection_reasons: list[str]
     statistics_source: str
+    type_inference_source: str
+    profile_mode: Literal["fast", "full"]
 
 
 class RelationshipPayload(BaseModel):
