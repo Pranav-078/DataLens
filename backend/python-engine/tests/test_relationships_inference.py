@@ -417,16 +417,23 @@ class TestFullSourceParentValidation:
             )
         )
 
-    def test_source_duplicate_rejection_can_be_disabled_for_legacy_callers(self):
-        customers = make_customers(30)
+    def test_child_side_statistics_are_taken_from_full_source(self):
+        customers = make_customers(100)
         orders = pd.DataFrame({
-            "order_id": [f"O{i:03d}" for i in range(30)],
-            "customer_id": list(customers["id"]),
+            "order_id": [f"O{i:03d}" for i in range(100)],
+            "customer_id": [customers["id"][i % 20] for i in range(100)],
         })
+        orders.loc[90:, "customer_id"] = None
         source = {"customers": customers, "orders": orders}
-        sampled_profile = profile(source)
-        # Explicit switch keeps a way to use caller-supplied profiles as-is.
-        assert infer_relationships(
-            source, sampled_profile.tables, validate_parent_keys_against_source=False
-        )
+        sampled_profile = profile({
+            "customers": customers,
+            "orders": orders.iloc[:80].copy(),
+        })
+        [rel] = [
+            item for item in infer_relationships(source, sampled_profile.tables)
+            if item.child_table == "orders" and item.child_column == "customer_id"
+        ]
+        assert rel.evidence["statistics_source"] == "full_source"
+        assert rel.evidence["child_null_percentage"] == pytest.approx(10.0)
+        assert rel.evidence["child_checked_count"] == 90
 
