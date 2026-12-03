@@ -60,6 +60,50 @@ def test_profile_tables_response_includes_table_and_column_profile_summaries():
     assert 0.0 <= email_col["uniquenessRatio"] <= 1.0
 
 
+def _many_to_many_fixture_payload():
+    authors = "author_id\\n" + "".join(f"A{i:03d}\\n" for i in range(30))
+    books = "book_id\\n" + "".join(f"B{i:03d}\\n" for i in range(20))
+    bridge = "author_id,book_id\\n" + "".join(
+        f"A{i % 30:03d},B{i % 20:03d}\\n" for i in range(60)
+    )
+    return [
+        {"tableName": "authors", "csvContent": authors},
+        {"tableName": "books", "csvContent": books},
+        {"tableName": "author_books", "csvContent": bridge},
+    ]
+
+
+def test_profile_endpoint_exposes_many_to_many_bridge_evidence():
+    response = client.post(
+        "/internal/profile/tables",
+        json={"tables": _many_to_many_fixture_payload()},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["manyToManyRelationships"]) == 1
+    group = body["manyToManyRelationships"][0]
+    assert group["relationship_type"] == "many_to_many"
+    assert group["bridge_table"] == "author_books"
+    assert group["complete_pair_rows"] == 60
+    assert group["distinct_pair_count"] == 60
+    assert len(body["relationships"]) == 2
+    assert all(
+        relationship["evidence"]["many_to_many_groups"]
+        for relationship in body["relationships"]
+    )
+
+
+def test_relationship_rebuild_endpoint_exposes_many_to_many_bridge_evidence():
+    response = client.post(
+        "/internal/profile/relationships",
+        json={"tables": _many_to_many_fixture_payload()},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["manyToManyRelationships"]) == 1
+
+
 def test_profile_endpoint_keeps_empty_and_whitespace_only_counts_distinct():
     resp = client.post(
         "/internal/profile/tables",
