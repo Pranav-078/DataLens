@@ -19,7 +19,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend" / "python-engine"))
 
-from app.relationships.inference import infer_relationships  # noqa: E402
+from app.relationships.inference import infer_many_to_many_relationships, infer_relationships  # noqa: E402
 from app.relationships.metrics import evaluate_relationship_sets  # noqa: E402
 from datasage_profiler.engine import DataProfiler  # noqa: E402
 
@@ -79,11 +79,15 @@ def main() -> int:
     manifest = json.loads(args.ground_truth.read_text(encoding="utf-8"))
     expected = expected_relationships(manifest, tables)
     profiles = DataProfiler().profile(tables)
+    inferred = infer_relationships(tables, profiles.tables)
     actual = {
         (item.parent_table, item.parent_column, item.child_table, item.child_column)
-        for item in infer_relationships(tables, profiles.tables)
+        for item in inferred
     }
+    many_to_many = infer_many_to_many_relationships(tables, inferred)
     report = evaluate_relationship_sets(expected, actual)
+    report["many_to_many_relationships"] = many_to_many
+    report["many_to_many_count"] = len(many_to_many)
     report.update({
         "dataset_directory": str(args.dataset_dir.resolve()),
         "ground_truth_manifest": str(args.ground_truth.resolve()),
