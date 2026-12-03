@@ -73,7 +73,7 @@ import pandas as pd
 from app import _vendor_path  # noqa: F401  (must run before importing datasage_profiler)
 from datasage_profiler.config import ProfilerConfig
 from datasage_profiler.models import ColumnProfile, DatasetProfile
-from datasage_profiler.utils import is_missing, is_null_value
+from datasage_profiler.utils import is_null_value
 
 # ──────────────────────────────────────────────────────────────────────
 # Named thresholds — Phase 2 design constants. Deliberately NOT scattered
@@ -112,6 +112,7 @@ CONFIDENCE_BAND_MEDIUM_MIN = 0.65
 MAX_ORPHAN_EXAMPLES = 5
 
 _MISSING_TOKENS = ProfilerConfig().missing_tokens
+_MISSING_TOKENS_CASEFOLD = frozenset(token.strip().casefold() for token in _MISSING_TOKENS)
 _LOGGER = logging.getLogger("datasage-profiler")
 
 
@@ -259,18 +260,17 @@ def _looks_like_foreign_key_column(
 
 
 def _count_non_missing_values(series: pd.Series) -> Counter[str]:
-    """Count each distinct non-missing value once per column.
+    """Count exact non-missing values with vectorized Pandas operations.
 
-    Relationship inference evaluates one column against many candidates.
-    Counting once avoids rebuilding full Python lists and pandas Series for
-    every pair while preserving duplicate frequencies for orphan totals.
+    Values remain textual and are not normalized before membership checks:
+    identifiers such as "001" and "1" must remain distinct. Only missing
+    tokens are stripped/case-folded for classification.
     """
-    counts: Counter[str] = Counter()
-    for value in series.array:
-        if is_missing(value, _MISSING_TOKENS):
-            continue
-        counts[str(value) if value is not None else ""] += 1
-    return counts
+    values = series.astype("string")
+    normalized = values.str.strip().str.casefold()
+    missing_mask = values.isna() | normalized.isin(_MISSING_TOKENS_CASEFOLD)
+    counts = values.loc[~missing_mask].value_counts(dropna=False, sort=False)
+    return Counter({str(value): int(count) for value, count in counts.items()})
 
 
 def _compute_containment_cached(
@@ -330,19 +330,18 @@ def _source_column_profile(
     """
     non_null_count = sum(source_counts.values())
     row_count = len(source_series)
-    null_count = sum(
-        1 for value in source_series.array
-        if is_null_value(value, _MISSING_TOKENS)
+    source_values = source_series.astype("string")
+    normalized_values = source_values.str.strip()
+    folded_values = normalized_values.str.casefold()
+    null_mask = source_values.isna() | folded_values.isin(
+        frozenset(token.casefold() for token in _MISSING_TOKENS if token != "")
     )
+    empty_mask = source_values.eq("")
+    whitespace_mask = source_values.ne("") & normalized_values.eq("")
+    null_count = int(null_mask.sum())
     null_percentage = (100.0 * null_count / row_count) if row_count else 100.0
-    empty_string_count = sum(
-        1 for value in source_series.array
-        if isinstance(value, str) and value == ""
-    )
-    whitespace_only_count = sum(
-        1 for value in source_series.array
-        if isinstance(value, str) and value != "" and value.strip() == ""
-    )
+    empty_string_count = int(empty_mask.sum())
+    whitespace_only_count = int(whitespace_mask.sum())
     return ColumnProfile(
         name=sampled_profile.name,
         inferred_type=sampled_profile.inferred_type,
