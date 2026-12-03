@@ -409,7 +409,7 @@ export function RelationshipsPage({ projectId, versionId }) {
     </section>}
 
     {profileMode === "fast" && <div className="rel-preview-note">
-      <Info size={14}/> Fast Preview sampled column statistics and quality issues. Relationship matching and key-candidate validation use full-source values.
+      <Info size={14}/> Fast Preview sampled column statistics and quality issues. Relationship value matching and key uniqueness use full-source values; inferred data types still come from the preview sample.
     </div>}
     {primaryKeyCandidates.some(candidate => candidate.candidateStatus !== "not_evaluated") && <section className="panel rel-key-candidates-panel">
       <div className="panel-heading">
