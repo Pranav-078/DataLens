@@ -68,6 +68,9 @@ generate-data:
 evaluate:
 	backend/python-engine/.venv/bin/python evaluation/detector_eval.py
 
+benchmark-relationships:
+	backend/python-engine/.venv/bin/python evaluation/relationship_benchmark.py --dataset-dir fixtures/data/v1_clean --repeat 5
+
 # ── cleanup ──────────────────────────────────────────────────────────────
 
 clean:
