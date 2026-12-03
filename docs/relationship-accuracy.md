@@ -63,6 +63,10 @@ labels; accuracy claims cannot.
   orphan denominator and reported separately in evidence.
 - Leading zeros are preserved. No numeric coercion is used for identifier
   membership.
+- In Fast Preview, value membership and key uniqueness are computed from the
+  full source columns, while inferred data types and ordinary column statistics
+  still come from the sampled profile. Use Full Analysis when type inference
+  must also be based on every row.
 - Whitespace trimming and case-folding are considered only when exact matching
   is incomplete and the parent key remains unique after normalization. The
   selected normalization method and confidence penalty are retained in the
