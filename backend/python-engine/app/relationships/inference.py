@@ -399,6 +399,8 @@ def infer_relationships(
         return source_profiles_cache[key]
 
     parent_candidates: list[tuple[str, str, ColumnProfile]] = []
+    parent_candidate_errors = 0
+    candidate_pair_errors = 0
     all_table_names = set(profiles_by_table)
     for table_name, columns in profiles_by_table.items():
         for column_name, sampled_profile in columns.items():
@@ -418,7 +420,15 @@ def infer_relationships(
                 if _is_parent_candidate(source_profile):
                     parent_candidates.append((table_name, column_name, source_profile))
             except Exception:
-                continue  # malformed profiles/columns are safely excluded
+                parent_candidate_errors += 1
+                # Keep one malformed column from aborting the full request,
+                # but never suppress the diagnostic evidence for the skip.
+                _LOGGER.exception(
+                    "relationship parent candidate skipped table=%s column=%s",
+                    table_name,
+                    column_name,
+                )
+                continue
 
     # Counter membership is O(1), so reuse it directly as the parent-value
     # set instead of allocating a second frozenset containing the same keys.
@@ -466,7 +476,17 @@ def infer_relationships(
                         child_counts,
                     )
                 except Exception:
-                    continue  # one bad pair never aborts the whole inference pass
+                    candidate_pair_errors += 1
+                    # Candidate isolation is intentional; the exception is
+                    # logged with its table/column context for diagnosis.
+                    _LOGGER.exception(
+                        "relationship candidate pair skipped parent=%s.%s child=%s.%s",
+                        parent_table,
+                        parent_column,
+                        child_table,
+                        child_column,
+                    )
+                    continue
 
                 if candidate is None:
                     continue
@@ -499,11 +519,13 @@ def infer_relationships(
     # Deterministic output order, independent of dict iteration order.
     results.sort(key=lambda r: (r.child_table, r.child_column, r.parent_table, r.parent_column))
     _LOGGER.info(
-        "relationship inference complete parents=%d candidate_pairs=%d cached_columns=%d relationships=%d elapsed_ms=%.1f",
+        "relationship inference complete parents=%d candidate_pairs=%d cached_columns=%d relationships=%d parent_candidate_errors=%d candidate_pair_errors=%d elapsed_ms=%.1f",
         len(parent_candidates),
         evaluated_pairs,
         len(value_counts_cache),
         len(results),
+        parent_candidate_errors,
+        candidate_pair_errors,
         (perf_counter() - inference_started) * 1000,
     )
     return results
