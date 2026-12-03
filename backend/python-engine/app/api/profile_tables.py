@@ -17,7 +17,9 @@ entirely Node's responsibility (Phase 2 Slice C).
 
 from __future__ import annotations
 
+import csv
 import io
+from collections import defaultdict
 from time import perf_counter
 from typing import Literal, Optional
 
@@ -224,7 +226,14 @@ def _load_csv_string(csv_content: str) -> pd.DataFrame:
     C engine. Quoted empty fields and whitespace-only values remain distinct.
     """
     normalized_csv = _remove_truly_empty_csv_records(csv_content)
-    return pd.read_csv(
+    header = next(csv.reader(io.StringIO(normalized_csv, newline="")), [])
+    if header:
+        header[0] = header[0].lstrip("\\ufeff")
+    header_positions: dict[str, list[int]] = defaultdict(list)
+    for position, name in enumerate(header):
+        header_positions[name].append(position)
+
+    frame = pd.read_csv(
         io.StringIO(normalized_csv),
         dtype=str,
         keep_default_na=False,
@@ -232,6 +241,19 @@ def _load_csv_string(csv_content: str) -> pd.DataFrame:
         skip_blank_lines=False,
         engine="c",
     )
+    # Pandas safely mangles duplicate headers (for example, id -> id.1).
+    # Retain the original header positions as metadata so the profiler can
+    # report the source defect without creating duplicate DataFrame labels.
+    frame.attrs["original_headers"] = header
+    frame.attrs["duplicate_headers"] = [
+        {"name": name, "positions": positions}
+        for name, positions in header_positions.items()
+        if name and len(positions) > 1
+    ]
+    frame.attrs["empty_header_positions"] = [
+        position for position, name in enumerate(header) if not name.strip()
+    ]
+    return frame
 
 
 @router.post("/internal/profile/tables", response_model=ProfileTablesResponse)
