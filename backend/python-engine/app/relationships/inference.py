@@ -555,7 +555,7 @@ def analyze_primary_key_candidates(
     """Return exact full-source key diagnostics for every table column.
 
     A strict primary-key candidate must be supported by the profiler's
-    identifier types, have at least MIN_PARENT_DISTINCT_VALUES distinct
+    identifier types, have at least MIN_PARENT_DISTINCT_COUNT distinct
     non-missing values, be unique and contain no null/empty/whitespace values.
     A unique key with up to the relationship engine's 10% missing threshold is
     reported separately as a reference-key candidate, never as a primary key.
@@ -588,7 +588,7 @@ def analyze_primary_key_candidates(
                 if non_missing_count else 0.0
             )
             supported_type = source_profile.inferred_type in PARENT_CANDIDATE_TYPES
-            enough_distinct_values = source_profile.unique_count >= MIN_PARENT_DISTINCT_VALUES
+            enough_distinct_values = source_profile.unique_count >= MIN_PARENT_DISTINCT_COUNT
             is_unique = non_missing_count > 0 and source_profile.unique_count == non_missing_count
             no_missing_values = missing_count == 0
             eligible_reference_key = (
@@ -614,7 +614,7 @@ def analyze_primary_key_candidates(
                 rejection_reasons.append("nullable_unique_reference_key_not_a_strict_primary_key")
 
             evidence_sufficiency = min(
-                1.0, source_profile.unique_count / MIN_PARENT_DISTINCT_VALUES
+                1.0, source_profile.unique_count / MIN_PARENT_DISTINCT_COUNT
             )
             type_score = 1.0 if supported_type else 0.0
             confidence = round(
