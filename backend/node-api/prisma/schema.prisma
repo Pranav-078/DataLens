@@ -204,6 +204,9 @@ model InferredRelationship {
   parentColumnId   String         @map("parent_column_id")
   childTableId     String         @map("child_table_id")
   childColumnId    String         @map("child_column_id")
+  /// Ordered column IDs for composite relationships; singular IDs remain the legacy first-column mapping.
+  parentColumnIds  Json           @default("[]") @map("parent_column_ids")
+  childColumnIds   Json           @default("[]") @map("child_column_ids")
   confidence       Decimal        @db.Decimal(4, 3)
   confidenceBand   String         @map("confidence_band")
   status           String         @default("inferred")
