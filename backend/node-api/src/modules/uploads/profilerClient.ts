@@ -42,6 +42,7 @@ export interface ColumnProfileSummary {
   inferredType: string;
   nullCount: number;
   nullPercentage: number;
+  nonNullCount: number;
   distinctCount: number;
   uniquenessRatio: number | null;
   emptyStringCount?: number;
@@ -96,6 +97,30 @@ export interface ProfileAggregatedIssue {
   estimated?: boolean;
 }
 
+export interface PrimaryKeyCandidate {
+  table_name: string;
+  column_name: string;
+  candidate_status: string;
+  is_primary_key_candidate: boolean;
+  is_reference_key_candidate: boolean;
+  confidence: number;
+  confidence_semantics: string;
+  inferred_type: string;
+  row_count: number;
+  non_missing_count: number;
+  distinct_count: number;
+  uniqueness_ratio: number;
+  null_count: number;
+  empty_string_count: number;
+  whitespace_only_count: number;
+  missing_count: number;
+  missing_percentage: number;
+  duplicate_key_values_count: number;
+  duplicate_rows_count: number;
+  rejection_reasons: string[];
+  statistics_source: string;
+}
+
 export interface ProfileTablesResponse {
   status: "profiled";
   profileMode?: "fast" | "full";
@@ -109,6 +134,7 @@ export interface ProfileTablesResponse {
   aggregatedIssues?: ProfileAggregatedIssue[];
   relationships: ProfileRelationship[];
   manyToManyRelationships?: Array<Record<string, unknown>>;
+  primaryKeyCandidates?: PrimaryKeyCandidate[];
 }
 
 export interface ProfileRelationshipsResponse {
