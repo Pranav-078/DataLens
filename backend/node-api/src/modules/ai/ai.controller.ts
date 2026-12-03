@@ -591,8 +591,14 @@ export async function postAiChatStream(req: Request, res: Response) {
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders();
 
+  const clientAbort = new AbortController();
+  req.once("aborted", () => clientAbort.abort(new Error("Client request was aborted.")));
+  res.once("close", () => {
+    if (!res.writableEnded) clientAbort.abort(new Error("Client disconnected during AI streaming."));
+  });
+
   const sendEvent = (event: Record<string, unknown>) => {
-    if (!res.writableEnded) res.write("data: " + JSON.stringify(event) + "\n\n");
+    if (!res.writableEnded && !res.destroyed) res.write("data: " + JSON.stringify(event) + "\n\n");
   };
 
   sendEvent({
@@ -607,7 +613,7 @@ export async function postAiChatStream(req: Request, res: Response) {
   let answer = "";
   const citationSanitizer = new CitationMarkerSanitizer(prepared.sources.length);
   try {
-    for await (const chunk of generateTextStream(prepared.answerPrompt)) {
+    for await (const chunk of generateTextStream(prepared.answerPrompt, clientAbort.signal)) {
       const safeChunk = citationSanitizer.push(chunk);
       answer += safeChunk;
       if (safeChunk) sendEvent({ type: "delta", text: safeChunk });
@@ -637,6 +643,6 @@ export async function postAiChatStream(req: Request, res: Response) {
     }
     sendEvent({ type: "error", message });
   } finally {
-    if (!res.writableEnded) res.end();
+    if (!res.writableEnded && !res.destroyed) res.end();
   }
 }
