@@ -807,11 +807,15 @@ def infer_relationships(
     for table_name, columns in profiles_by_table.items():
         for column_name, sampled_profile in columns.items():
             try:
-                # Parent keys are restricted to integer/string types. Avoid
-                # scanning and caching full values for columns whose sampled
-                # type can never qualify, and skip FK-shaped columns before
-                # materializing their full-source frequency counters.
+                # Avoid full-source scans for unsupported types, columns
+                # already proven non-unique by the sample, and FK-shaped
+                # columns that are unlikely to be parent keys.
                 if sampled_profile.inferred_type not in PARENT_CANDIDATE_TYPES:
+                    continue
+                if (
+                    sampled_profile.non_null_count > 0
+                    and sampled_profile.unique_count < sampled_profile.non_null_count
+                ):
                     continue
                 if _looks_like_foreign_key_column(
                     table_name, column_name, all_table_names
