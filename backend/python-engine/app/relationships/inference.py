@@ -92,6 +92,10 @@ MIN_SMALL_LOOKUP_DISTINCT_COUNT = 3
 MIN_SMALL_LOOKUP_CHILD_ROWS = 20
 MAX_SMALL_LOOKUP_CONFIDENCE = 0.64
 PARENT_CANDIDATE_TYPES = frozenset({"integer", "string"})
+# High-cardinality categorical strings may be valid identifier candidates in
+# key diagnostics, but relationship inference remains restricted to integer
+# and string types to avoid broadening automatic joins.
+PRIMARY_KEY_DIAGNOSTIC_TYPES = PARENT_CANDIDATE_TYPES | frozenset({"categorical"})
 
 # Stage 1 — hard gates applied before any relationship can be scored.
 MAX_CHILD_NULL_PCT = 60.0
@@ -587,7 +591,7 @@ def analyze_primary_key_candidates(
                 source_profile.unique_count / non_missing_count
                 if non_missing_count else 0.0
             )
-            supported_type = source_profile.inferred_type in PARENT_CANDIDATE_TYPES
+            supported_type = source_profile.inferred_type in PRIMARY_KEY_DIAGNOSTIC_TYPES
             enough_distinct_values = source_profile.unique_count >= MIN_PARENT_DISTINCT_COUNT
             is_unique = non_missing_count > 0 and source_profile.unique_count == non_missing_count
             no_missing_values = missing_count == 0
