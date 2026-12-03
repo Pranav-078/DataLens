@@ -210,11 +210,48 @@ describe("GET /projects/:projectId/versions/:versionId/issues", () => {
     const page1 = await request(app).get(`/projects/${project.id}/versions/${version.id}/issues?page=1&pageSize=2`);
     expect(page1.body.issues).toHaveLength(2);
     expect(page1.body.totalCount).toBe(5);
+    expect(page1.body.totalCountAll).toBe(5);
+    expect(page1.body.severityCounts).toMatchObject({ low: 5, critical: 0, high: 0, medium: 0 });
     expect(page1.body.totalPages).toBe(3);
     expect(page1.body.page).toBe(1);
 
     const page3 = await request(app).get(`/projects/${project.id}/versions/${version.id}/issues?page=3&pageSize=2`);
     expect(page3.body.issues).toHaveLength(1); // last page, partial
+  });
+
+  it("filters by severity and searches issue type, title and description server-side", async () => {
+    const project = await db.project.create({ data: { name: "P" } });
+    const version = await db.datasetVersion.create({ data: { projectId: project.id, versionNumber: 1, status: "ready" } });
+    for (const item of [
+      { issueType: "invalid_email", severity: "high", title: "Invalid email format", description: "Email does not match the expected format." },
+      { issueType: "empty_string", severity: "medium", title: "Empty email", description: "The email field is blank." },
+      { issueType: "invalid_date", severity: "high", title: "Invalid date", description: "Date could not be parsed." },
+    ]) {
+      await db.qualityIssue.create({
+        data: {
+          versionId: version.id, tableId: null, columnId: null,
+          ...item, dimension: "validity", affectedRows: 1, totalRows: 10,
+          affectedPercentage: 10, examples: [], evidence: {}, fingerprint: item.issueType,
+        },
+      });
+    }
+
+    const filtered = await request(app)
+      .get(`/projects/${project.id}/versions/${version.id}/issues?severity=high&search=email`);
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.issues).toHaveLength(1);
+    expect(filtered.body.issues[0]?.issueType).toBe("invalid_email");
+    expect(filtered.body.totalCount).toBe(1);
+    expect(filtered.body.totalCountAll).toBe(1);
+    expect(filtered.body.severityCounts).toMatchObject({ high: 1, medium: 0 });
+  });
+
+  it("rejects unsupported severity filters", async () => {
+    const { project, version } = await seedFullVersion();
+    const res = await request(app)
+      .get(`/projects/${project.id}/versions/${version.id}/issues?severity=urgent`);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_FAILED");
   });
 
   it("falls back to default pagination for a malformed page param rather than erroring", async () => {
