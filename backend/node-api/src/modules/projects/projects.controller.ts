@@ -213,6 +213,7 @@ export async function getVersionRelationships(req: Request, res: Response) {
   }));
   res.status(200).json({
     versionId,
+    profileMode: version.label?.startsWith("FAST PREVIEW") ? "fast" : "full",
     tables: tables.map(t => ({
       id: t.id, tableName: t.tableName, rowCount: t.rowCount, columnCount: t.columnCount,
       columns: t.columns.map(c => ({
