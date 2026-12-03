@@ -294,6 +294,10 @@ export interface ProfilingDb {
     create(args: { data: CreateInferredRelationshipInput }): Promise<IdRow>;
     findMany(args: { where: { versionId: string } }): Promise<InferredRelationshipRow[]>;
     deleteMany(args: { where: { versionId: string } }): Promise<{ count: number }>;
+    updateMany(args: {
+      where: { id: string; versionId: string };
+      data: { status: string };
+    }): Promise<{ count: number }>;
   };
   qualityScore: {
     create(args: { data: CreateQualityScoreInput }): Promise<IdRow>;
