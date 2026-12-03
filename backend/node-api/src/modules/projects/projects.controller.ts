@@ -76,6 +76,7 @@ export async function getVersionDetails(req: Request, res: Response) {
 // GET /projects/:projectId/versions/:versionId/tables
 export async function getTables(req: Request, res: Response) {
   const { projectId, versionId } = req.params as { projectId: string; versionId: string };
+  const version = await getVersionScopedToProject(db, projectId, versionId);
   const tables = await getTablesWithColumns(db, projectId, versionId);
 
   res.status(200).json({
