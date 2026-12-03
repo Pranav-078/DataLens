@@ -30,7 +30,12 @@ def delta_percent(before: float | int | None, after: float | int | None) -> floa
     return round((float(after) - float(before)) / float(before) * 100, 2)
 
 
-def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+def compare(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    before_memory: dict[str, Any] | None = None,
+    after_memory: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if before["dataset"] != after["dataset"]:
         raise ValueError("Baseline and candidate reports do not describe identical datasets.")
     before_timings = before["timings_ms"]
@@ -45,8 +50,16 @@ def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
         for key in TIMING_KEYS
     }
 
-    before_memory = before.get("memory", {}).get("python_traced_peak_bytes")
-    after_memory = after.get("memory", {}).get("python_traced_peak_bytes")
+    before_peak = (
+        before_memory.get("memory", {}).get("python_traced_peak_bytes")
+        if before_memory is not None
+        else before.get("memory", {}).get("python_traced_peak_bytes")
+    )
+    after_peak = (
+        after_memory.get("memory", {}).get("python_traced_peak_bytes")
+        if after_memory is not None
+        else after.get("memory", {}).get("python_traced_peak_bytes")
+    )
     return {
         "comparison": "DataLens main versus feature branch",
         "dataset": after["dataset"],
@@ -54,9 +67,9 @@ def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
         "candidate_environment": after["environment"],
         "timings_ms": timings,
         "python_traced_peak_memory": {
-            "baseline_bytes": before_memory,
-            "candidate_bytes": after_memory,
-            "change_percent": delta_percent(before_memory, after_memory),
+            "baseline_bytes": before_peak,
+            "candidate_bytes": after_peak,
+            "change_percent": delta_percent(before_peak, after_peak),
             "measurement_limit": (
                 "Python-traced allocations only; this is not process RSS and may not "
                 "include all native NumPy/Pandas buffers."
@@ -80,10 +93,19 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True, type=Path)
     parser.add_argument("--candidate", required=True, type=Path)
+    parser.add_argument("--baseline-memory", type=Path)
+    parser.add_argument("--candidate-memory", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
-    report = compare(load(args.baseline), load(args.candidate))
+    baseline_memory = load(args.baseline_memory) if args.baseline_memory else None
+    candidate_memory = load(args.candidate_memory) if args.candidate_memory else None
+    report = compare(
+        load(args.baseline),
+        load(args.candidate),
+        baseline_memory,
+        candidate_memory,
+    )
     rendered = json.dumps(report, indent=2)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
