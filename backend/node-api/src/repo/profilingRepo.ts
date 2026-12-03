@@ -228,7 +228,9 @@ export async function persistProfilingOutcome(
         childColumnId,
         confidence: rel.confidence,
         confidenceBand: rel.confidence_band,
-        status: rel.status,
+        status: reviewedStatusByKey.get(
+          [parentTableId, parentColumnId, childTableId, childColumnId].join("\u0000")
+        ) ?? rel.status,
         valueOverlap: rel.value_overlap,
         orphanCount: rel.orphan_count,
         orphanPercentage: rel.orphan_percentage,
@@ -294,6 +296,21 @@ export async function replaceVersionRelationships(
       const tableName = tableNameById.get(column.tableId);
       if (tableName) columnIdByTableAndName.set(`${tableName}\u0000${column.columnName}`, column.id);
     }
+
+    // Preserve human review decisions when a relationship is recomputed.
+    // The relationship identity is its directed table/column pair; scores
+    // and evidence are refreshed, but confirmed/rejected status is user data.
+    const previousRelationships = await tx.inferredRelationship.findMany({
+      where: { versionId: params.versionId },
+    });
+    const reviewedStatusByKey = new Map(
+      previousRelationships
+        .filter((rel) => rel.status === "confirmed" || rel.status === "rejected")
+        .map((rel) => [
+          [rel.parentTableId, rel.parentColumnId, rel.childTableId, rel.childColumnId].join("\u0000"),
+          rel.status,
+        ])
+    );
 
     await tx.inferredRelationship.deleteMany({ where: { versionId: params.versionId } });
     for (const rel of params.relationships) {
