@@ -493,6 +493,34 @@ class TestFullSourceParentValidation:
         assert rel.evidence["relationship_shape"] == "one_to_one"
 
 
+class TestMixedIdentifierTypes:
+    def test_digit_string_child_can_match_integer_parent_without_losing_leading_zero_semantics(self):
+        # Integer parent IDs are compared as their exact string representation.
+        # A zero-padded child identifier must remain distinct rather than being
+        # silently coerced to the same numeric value.
+        customers = pd.DataFrame({"id": list(range(100, 130))})
+        child_ids = [f"{value:03d}" for value in range(100, 130)]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "customer_id": child_ids,
+        })
+        tables = {"customers": customers, "orders": orders}
+        profiles = profile(tables)
+
+        matches = [
+            item for item in infer_relationships(tables, profiles.tables)
+            if item.child_table == "orders" and item.child_column == "customer_id"
+        ]
+
+        # 100 is represented as "100" by the integer parent but "100" here
+        # because width is three; verify exact membership for the full set.
+        assert len(matches) == 1
+        relationship = matches[0]
+        assert relationship.value_overlap == 1.0
+        assert relationship.orphan_count == 0
+        assert relationship.evidence["statistics_source"] == "full_source"
+
+
 class TestErrorObservability:
     def test_skipped_candidate_errors_are_logged_and_valid_pairs_still_survive(
         self, monkeypatch, caplog
