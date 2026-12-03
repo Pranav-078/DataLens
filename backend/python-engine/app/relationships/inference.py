@@ -88,6 +88,9 @@ from datasage_profiler.utils import is_null_value
 MIN_PARENT_UNIQUENESS = 1.0
 MAX_PARENT_NULL_PCT = 0.10
 MIN_PARENT_DISTINCT_COUNT = 20
+MIN_SMALL_LOOKUP_DISTINCT_COUNT = 3
+MIN_SMALL_LOOKUP_CHILD_ROWS = 20
+MAX_SMALL_LOOKUP_CONFIDENCE = 0.64
 PARENT_CANDIDATE_TYPES = frozenset({"integer", "string"})
 
 # Stage 1 — hard gates applied before any relationship can be scored.
@@ -229,6 +232,17 @@ def _is_parent_candidate(profile: ColumnProfile) -> bool:
     if profile.unique_count < MIN_PARENT_DISTINCT_COUNT:
         return False
     return True
+
+
+def _is_small_parent_candidate(profile: ColumnProfile) -> bool:
+    """Admit small lookup keys only as low-confidence, manually reviewed candidates."""
+    if profile.non_null_count == 0 or profile.inferred_type not in PARENT_CANDIDATE_TYPES:
+        return False
+    if _missing_percentage(profile) > MAX_PARENT_NULL_PCT:
+        return False
+    if profile.unique_count != profile.non_null_count:
+        return False
+    return MIN_SMALL_LOOKUP_DISTINCT_COUNT <= profile.unique_count < MIN_PARENT_DISTINCT_COUNT
 
 
 def _table_name_variants(table_name: str) -> set[str]:
@@ -424,6 +438,10 @@ def infer_many_to_many_relationships(
     by_bridge: dict[str, list[RelationshipCandidate]] = {}
     for relationship in relationships:
         if relationship.evidence.get("relationship_shape") != "one_to_many":
+            continue
+        # Weak small-lookup suggestions require user confirmation and must
+        # not be chained into a validated many-to-many bridge.
+        if relationship.evidence.get("verification_level") == "weak_inferred":
             continue
         by_bridge.setdefault(relationship.child_table, []).append(relationship)
 
@@ -719,7 +737,10 @@ def infer_relationships(
                     continue
 
                 source_profile = source_profile_for(table_name, column_name)
-                if _is_parent_candidate(source_profile):
+                if (
+                    _is_parent_candidate(source_profile)
+                    or _is_small_parent_candidate(source_profile)
+                ):
                     parent_candidates.append((table_name, column_name, source_profile))
             except Exception:
                 parent_candidate_errors += 1
@@ -887,6 +908,14 @@ def _evaluate_pair(
     raw_containment = _compute_containment_cached(
         parent_values, child_counts, "exact_string", parent_values
     )
+    is_small_lookup_candidate = parent_profile.unique_count < MIN_PARENT_DISTINCT_COUNT
+    if is_small_lookup_candidate and (
+        child_profile.non_null_count < MIN_SMALL_LOOKUP_CHILD_ROWS
+        or type_score < 1.0
+        or name_sim < 0.9
+        or raw_containment.containment < 1.0
+    ):
+        return None
 
     # Formatting normalization is deliberately conservative. Parent keys
     # must remain unique after the selected transformation; otherwise values
@@ -899,7 +928,7 @@ def _evaluate_pair(
     }
     best: tuple[float, float, str, _ContainmentResult] | None = None
     normalization_methods = ["exact_string"]
-    if raw_containment.containment < 1.0:
+    if raw_containment.containment < 1.0 and not is_small_lookup_candidate:
         normalization_methods.append("trim_whitespace")
         if parent_profile.inferred_type == "string" and child_profile.inferred_type == "string":
             normalization_methods.append("trim_whitespace_casefold")
@@ -938,6 +967,8 @@ def _evaluate_pair(
             - penalty,
             6,
         )
+        if is_small_lookup_candidate:
+            confidence = min(confidence, MAX_SMALL_LOOKUP_CONFIDENCE)
         if confidence < MIN_CONFIDENCE_TO_REPORT:
             continue
         if (
@@ -985,6 +1016,8 @@ def _evaluate_pair(
 
     matched_row_count = max(0, containment_result.child_checked_count - containment_result.orphan_count)
     uncertainty_reasons: list[str] = []
+    if is_small_lookup_candidate:
+        uncertainty_reasons.append("small_lookup_key_requires_manual_confirmation")
     if containment_result.orphan_count:
         uncertainty_reasons.append("some_non_null_child_rows_do_not_match_the_parent_key")
     if type_score < 1.0:
@@ -1065,10 +1098,12 @@ def _evaluate_pair(
         "raw_value_overlap": raw_containment.containment,
         "normalized_value_overlap": containment_result.containment,
         "verification_level": (
-            "strong_inferred" if confidence >= 0.85
+            "weak_inferred" if is_small_lookup_candidate
+            else "strong_inferred" if confidence >= 0.85
             else "moderate_inferred" if confidence >= 0.65
             else "weak_inferred"
         ),
+        "small_lookup_candidate": is_small_lookup_candidate,
         "uncertainty_reasons": uncertainty_reasons,
         "statistics_source": "full_source",
         "confidence_semantics": "heuristic_score_not_probability",
