@@ -364,32 +364,36 @@ def _compute_containment_cached(
 
 
 
-def _source_column_profile(
+def _source_column_data(
     sampled_profile: ColumnProfile,
     source_series: pd.Series,
-    source_counts: Counter[str],
-) -> ColumnProfile:
-    """Build exact cardinality/null statistics from the complete source column.
+    source_counts: Counter[str] | None = None,
+) -> tuple[Counter[str], ColumnProfile]:
+    """Build exact frequencies and null statistics in one source-column scan.
 
-    Type inference remains the profiler's responsibility; only the statistics
-    that can be measured exactly from cached source frequencies are replaced.
-    This prevents fast-mode samples from hiding duplicate keys or nulls.
+    Reusing the normalized Series and masks avoids separately materializing
+    pandas string columns for relationship containment and key diagnostics.
+    Type inference remains the profiler's responsibility.
     """
-    non_null_count = sum(source_counts.values())
     row_count = len(source_series)
     source_values = source_series.astype("string")
     normalized_values = source_values.str.strip()
     folded_values = normalized_values.str.casefold()
-    null_mask = source_values.isna() | folded_values.isin(
-        frozenset(token.casefold() for token in _MISSING_TOKENS if token != "")
-    )
+    null_tokens = frozenset(token.casefold() for token in _MISSING_TOKENS if token != "")
+    null_mask = source_values.isna() | folded_values.isin(null_tokens)
     empty_mask = source_values.eq("")
     whitespace_mask = source_values.ne("") & normalized_values.eq("")
+    non_missing_mask = ~(null_mask | empty_mask | whitespace_mask)
+
+    if source_counts is None:
+        source_counts = Counter(source_values.loc[non_missing_mask].tolist())
+
+    non_null_count = sum(source_counts.values())
     null_count = int(null_mask.sum())
-    null_percentage = (100.0 * null_count / row_count) if row_count else 100.0
     empty_string_count = int(empty_mask.sum())
     whitespace_only_count = int(whitespace_mask.sum())
-    return ColumnProfile(
+    null_percentage = (100.0 * null_count / row_count) if row_count else 100.0
+    profile = ColumnProfile(
         name=sampled_profile.name,
         inferred_type=sampled_profile.inferred_type,
         non_null_count=non_null_count,
@@ -399,6 +403,16 @@ def _source_column_profile(
         empty_string_count=empty_string_count,
         whitespace_only_count=whitespace_only_count,
     )
+    return source_counts, profile
+
+
+def _source_column_profile(
+    sampled_profile: ColumnProfile,
+    source_series: pd.Series,
+    source_counts: Counter[str],
+) -> ColumnProfile:
+    """Backward-compatible profile-only wrapper around the shared source scan."""
+    return _source_column_data(sampled_profile, source_series, source_counts)[1]
 
 
 def _compute_containment(parent_series: pd.Series, child_series: pd.Series) -> _ContainmentResult:
@@ -616,9 +630,8 @@ def analyze_primary_key_candidates(
             sampled_profile = table_profiles_for_columns.get(column_name)
             if sampled_profile is None:
                 continue
-            value_counts = _count_non_missing_values(frame[column_name])
-            source_profile = _source_column_profile(
-                sampled_profile, frame[column_name], value_counts
+            value_counts, source_profile = _source_column_data(
+                sampled_profile, frame[column_name]
             )
             duplicate_key_values = sum(1 for count in value_counts.values() if count > 1)
             duplicate_rows = sum(max(0, count - 1) for count in value_counts.values())
@@ -758,28 +771,28 @@ def infer_relationships(
     # containment is intentionally evaluated against complete CSV columns.
     # Parent-key eligibility must use that same complete source or a rare
     # duplicate/null can be missed by the sample and create a false parent.
-    value_counts_cache: dict[tuple[str, str], Counter[str]] = {}
+    source_data_cache: dict[tuple[str, str], tuple[Counter[str], ColumnProfile]] = {}
 
-    def counts_for(table_name: str, column_name: str) -> Counter[str]:
+    def source_data_for(
+        table_name: str,
+        column_name: str,
+    ) -> tuple[Counter[str], ColumnProfile]:
         key = (table_name, column_name)
-        if key not in value_counts_cache:
-            value_counts_cache[key] = _count_non_missing_values(tables[table_name][column_name])
-        return value_counts_cache[key]
-
-    source_profiles_cache: dict[tuple[str, str], ColumnProfile] = {}
-    normalized_parent_cache: dict[tuple[str, str, str], AbstractSet[str]] = {}
-    normalized_child_cache: dict[tuple[str, str, str], tuple[int, int]] = {}
-
-    def source_profile_for(table_name: str, column_name: str) -> ColumnProfile:
-        """Return exact source statistics, materialized only once per column."""
-        key = (table_name, column_name)
-        if key not in source_profiles_cache:
-            source_profiles_cache[key] = _source_column_profile(
+        if key not in source_data_cache:
+            source_data_cache[key] = _source_column_data(
                 profiles_by_table[table_name][column_name],
                 tables[table_name][column_name],
-                counts_for(table_name, column_name),
             )
-        return source_profiles_cache[key]
+        return source_data_cache[key]
+
+    def counts_for(table_name: str, column_name: str) -> Counter[str]:
+        return source_data_for(table_name, column_name)[0]
+
+    def source_profile_for(table_name: str, column_name: str) -> ColumnProfile:
+        return source_data_for(table_name, column_name)[1]
+
+    normalized_parent_cache: dict[tuple[str, str, str], AbstractSet[str]] = {}
+    normalized_child_cache: dict[tuple[str, str, str], tuple[int, int]] = {}
 
     parent_candidates: list[tuple[str, str, ColumnProfile]] = []
     parent_candidate_errors = 0
@@ -826,7 +839,7 @@ def infer_relationships(
     _LOGGER.info(
         "relationship parent cache ready parents=%d cached_columns=%d elapsed_ms=%.1f",
         len(parent_candidates),
-        len(value_counts_cache),
+        len(source_data_cache),
         (perf_counter() - cache_started) * 1000,
     )
 
