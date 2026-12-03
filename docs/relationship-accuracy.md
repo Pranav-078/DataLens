@@ -95,3 +95,41 @@ negatives and accuracy are returned as null rather than inferred from an
 arbitrary denominator. Many-to-many metrics currently report exact-set
 precision, recall, F1, false positives and false negatives; a separate
 many-to-many candidate universe has not been defined.
+
+
+## Composite foreign-key inference
+
+The relationship engine now evaluates bounded composite-key candidates in
+addition to its existing single-column inference. A candidate composite
+parent key must:
+
+- contain 2 or 3 ordered columns;
+- have at least 20 source rows;
+- be fully populated on every parent row;
+- be unique as a tuple across the full parent table;
+- use compatible inferred types for each paired child component;
+- have a child mapping supported by column-name similarity; and
+- achieve at least 90% distinct child-tuple containment.
+
+Child rows with one or more missing components are excluded from tuple
+containment and counted separately as partial-null tuples. Orphan counts are
+row-weighted among complete child tuples. Matching uses exact string
+representations; leading zeros are preserved and no trimming or case-folding
+is silently applied.
+
+The search is deliberately bounded: at most three key columns, eight child
+column alternatives per parent component, and 500 candidate mappings per
+parent/child table pair. These limits prevent unbounded combinatorial search;
+they can cause a valid mapping to be missed in unusually wide schemas and
+are included in the evidence.
+
+Composite mappings are stored as ordered parent/child column-ID arrays in
+the relationship record. Existing singular column-ID fields remain populated
+with the first component for backward compatibility. The API and relationship
+inspector expose the complete ordered mapping.
+
+The confidence value remains a heuristic ranking score, not a probability.
+The composite inference thresholds are initial conservative rules and must
+be evaluated against reviewed real-world ground truth before making broad
+accuracy claims. Composite candidates remain advisory; confirming a
+relationship does not create a database constraint.
