@@ -1,0 +1,68 @@
+# Relationship accuracy and real-dataset benchmarking
+
+## Checked-in regression fixtures
+
+The CI workflow evaluates relationship inference against the checked-in
+fixtures/ground_truth/ground_truth.json manifest for:
+
+- fixtures/data/v1_clean
+- fixtures/data/v2_dirty
+- fixtures/data/v3_schema_drift
+
+The report contains exact-set true positives, false positives, false
+negatives, precision, recall and F1 for single-column foreign-key edges and
+verified many-to-many bridge paths. The fixtures are synthetic and are
+regression tests, not a claim of real-world accuracy.
+
+Run one fixture locally from the repository root:
+
+    python evaluation/relationship_accuracy.py
+    python evaluation/relationship_accuracy.py --dataset-dir fixtures/data/v2_dirty
+    python evaluation/relationship_accuracy.py --dataset-dir fixtures/data/v3_schema_drift
+
+## Olist performance benchmark
+
+The official [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
+is a real multi-table dataset published on Kaggle. Its listed licence is
+CC BY-NC-SA 4.0. Download it from the official Kaggle page and retain the
+required attribution/licence conditions. Do not commit or redistribute the
+raw CSVs in this repository.
+
+Place the extracted CSVs in a local, git-ignored directory such as
+data/raw/olist/. Then run the benchmark from the repository root:
+
+    python evaluation/relationship_benchmark.py --dataset-dir data/raw/olist --repeat 3 --warmup 1 --output evaluation/results/olist_benchmark.json
+
+For a separate peak Python-traced memory measurement:
+
+    python evaluation/memory_benchmark.py --repo-root . --dataset-dir data/raw/olist --output evaluation/results/olist_memory.json
+
+These scripts load one CSV per table. The benchmark reports CSV parsing,
+profiling and relationship-inference timings, relationship candidates and
+Python-traced memory. The memory figure is not process RSS and may not include
+all native Pandas/NumPy buffers.
+
+**Important:** Olist does not ship with a ground-truth foreign-key label
+manifest in this repository. Do not treat inferred relationships as labels
+or report precision/recall for Olist until a reviewed expected-relationship
+manifest has been created. Performance measurements can be run without such
+labels; accuracy claims cannot.
+
+## Metric semantics
+
+- Distinct-value containment is the proportion of distinct non-missing child
+  identifiers that match a unique parent key.
+- Orphan rows are counted by child row; distinct orphan values are reported
+  separately.
+- Null tokens, empty strings and whitespace-only values are excluded from the
+  orphan denominator and reported separately in evidence.
+- Leading zeros are preserved. No numeric coercion is used for identifier
+  membership.
+- Whitespace trimming and case-folding are considered only when exact matching
+  is incomplete and the parent key remains unique after normalization. The
+  selected normalization method and confidence penalty are retained in the
+  evidence.
+- Many-to-many paths are reported only through two high-containment
+  one-to-many edges sharing a bridge table, with sufficient complete rows,
+  unique composite bridge pairs and bidirectional distinct mappings.
+- Confidence remains a heuristic score, not a calibrated probability.
