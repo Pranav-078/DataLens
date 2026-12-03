@@ -430,9 +430,14 @@ def infer_many_to_many_relationships(
 
             left_counts = pairs["left"].value_counts()
             right_counts = pairs["right"].value_counts()
+            left_to_right_counts = pairs.groupby("left")["right"].nunique()
+            right_to_left_counts = pairs.groupby("right")["left"].nunique()
             if len(left_counts) < 2 or len(right_counts) < 2:
                 continue
-            if int(left_counts.max()) <= 1 or int(right_counts.max()) <= 1:
+            # Repeated rows alone do not prove M:N. Both sides must map to
+            # multiple distinct values on the opposite side; this prevents
+            # a normal product -> variants 1:N link from being mislabeled.
+            if int(left_to_right_counts.max()) <= 1 or int(right_to_left_counts.max()) <= 1:
                 continue
 
             ordered_parents = sorted([
@@ -462,6 +467,8 @@ def infer_many_to_many_relationships(
                 "right_parent_value_count": int(len(right_counts)),
                 "max_rows_per_left_parent": int(left_counts.max()),
                 "max_rows_per_right_parent": int(right_counts.max()),
+                "max_distinct_right_per_left": int(left_to_right_counts.max()),
+                "max_distinct_left_per_right": int(right_to_left_counts.max()),
                 "evidence_semantics": (
                     "Derived from two independently inferred one-to-many edges, "
                     "complete bridge keys, repeated references on both sides, "
