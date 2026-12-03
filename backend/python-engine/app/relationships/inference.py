@@ -570,10 +570,10 @@ def analyze_primary_key_candidates(
             sampled_profile = table_profiles_for_columns.get(column_name)
             if sampled_profile is None:
                 continue
-            source_profile = _source_column_profile(
-                frame[column_name], sampled_profile, row_count
-            )
             value_counts = _count_non_missing_values(frame[column_name])
+            source_profile = _source_column_profile(
+                sampled_profile, frame[column_name], value_counts
+            )
             duplicate_key_values = sum(1 for count in value_counts.values() if count > 1)
             duplicate_rows = sum(max(0, count - 1) for count in value_counts.values())
             missing_count = (
