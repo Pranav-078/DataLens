@@ -28,8 +28,9 @@ def test_pandas_c_parser_keeps_whitespace_only_single_column_records():
     assert frame["value"].tolist() == ["   ", tab, "text"]
 
 def test_utf8_bom_does_not_break_quoted_header_or_multiline_field_tracking():
-    raw = chr(0xFEFF) + '"value",description\\n1,"first line\\n\\nthird line"\\n'
+    newline = chr(10)
+    raw = chr(0xFEFF) + '"value",description' + newline + '1,"first line' + newline + newline + 'third line"' + newline
     frame = _load_csv_string(raw)
 
     assert frame.columns.tolist() == ["value", "description"]
-    assert frame.iloc[0]["description"] == "first line\\n\\nthird line"
+    assert frame.iloc[0]["description"] == "first line" + newline + newline + "third line"
