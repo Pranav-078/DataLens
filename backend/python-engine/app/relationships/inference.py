@@ -812,8 +812,9 @@ def _infer_composite_relationships(
             continue
         parent_profiles = profiles_by_table[parent_table]
         parent_columns: list[str] = []
-        for column_name, profile in sorted(parent_profiles.items()):
-            if column_name not in parent_frame.columns or profile.inferred_type not in PRIMARY_KEY_DIAGNOSTIC_TYPES:
+        for column_name in parent_frame.columns:
+            profile = parent_profiles.get(column_name)
+            if profile is None or profile.inferred_type not in PRIMARY_KEY_DIAGNOSTIC_TYPES:
                 continue
             mask = _non_missing_mask(parent_frame[column_name])
             values = parent_frame.loc[mask, column_name].astype("string")
