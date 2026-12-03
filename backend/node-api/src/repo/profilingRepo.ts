@@ -147,7 +147,7 @@ export async function persistProfilingOutcome(
     const columnIdByTableAndName: Record<string, string> = {};
     const primaryKeyCandidateByColumn = new Map(
       (params.primaryKeyCandidates ?? []).map(candidate => [
-        `${candidate.table_name}\\u0000${candidate.column_name}`,
+        `${candidate.table_name}\u0000${candidate.column_name}`,
         candidate,
       ])
     );
@@ -158,7 +158,7 @@ export async function persistProfilingOutcome(
       let ordinal = 0;
       for (const col of table.columns) {
         const primaryKeyCandidate = primaryKeyCandidateByColumn.get(
-          `${table.tableName}\\u0000${col.columnName}`
+          `${table.tableName}\u0000${col.columnName}`
         );
         const column = await tx.datasetColumn.create({
           data: {
@@ -228,12 +228,12 @@ export async function persistProfilingOutcome(
       const parentColumnNames = rel.parent_columns?.length ? rel.parent_columns : [rel.parent_column];
       const childColumnNames = rel.child_columns?.length ? rel.child_columns : [rel.child_column];
       const parentColumnIds = parentColumnNames.map((name) => {
-        const id = columnIdByTableAndName[rel.parent_table + "\\u0000" + name];
+        const id = columnIdByTableAndName[rel.parent_table + "\u0000" + name];
         if (!id) throw new Error("Missing parent column metadata: " + rel.parent_table + "." + name);
         return id;
       });
       const childColumnIds = childColumnNames.map((name) => {
-        const id = columnIdByTableAndName[rel.child_table + "\\u0000" + name];
+        const id = columnIdByTableAndName[rel.child_table + "\u0000" + name];
         if (!id) throw new Error("Missing child column metadata: " + rel.child_table + "." + name);
         return id;
       });
@@ -334,7 +334,7 @@ export async function replaceVersionRelationships(
       parentColumnIds: string[],
       childTableId: string,
       childColumnIds: string[],
-    ) => [parentTableId, parentColumnIds.join("\\u0001"), childTableId, childColumnIds.join("\\u0001")].join("\\u0000");
+    ) => [parentTableId, parentColumnIds.join("\u0001"), childTableId, childColumnIds.join("\u0001")].join("\u0000");
     const reviewedStatusByKey = new Map<string, string>(
       previousRelationships
         .filter((rel) => rel.status === "confirmed" || rel.status === "rejected")
@@ -357,12 +357,12 @@ export async function replaceVersionRelationships(
       const parentColumnNames = rel.parent_columns?.length ? rel.parent_columns : [rel.parent_column];
       const childColumnNames = rel.child_columns?.length ? rel.child_columns : [rel.child_column];
       const parentColumnIds = parentColumnNames.map((name) => {
-        const id = columnIdByTableAndName.get(rel.parent_table + "\\u0000" + name);
+        const id = columnIdByTableAndName.get(rel.parent_table + "\u0000" + name);
         if (!id) throw new Error("Cannot persist inferred relationship: missing parent column " + rel.parent_table + "." + name);
         return id;
       });
       const childColumnIds = childColumnNames.map((name) => {
-        const id = columnIdByTableAndName.get(rel.child_table + "\\u0000" + name);
+        const id = columnIdByTableAndName.get(rel.child_table + "\u0000" + name);
         if (!id) throw new Error("Cannot persist inferred relationship: missing child column " + rel.child_table + "." + name);
         return id;
       });
