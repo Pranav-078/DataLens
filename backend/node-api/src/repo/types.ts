@@ -63,11 +63,15 @@ export interface DatasetColumnRow extends IdRow {
   inferredType: string | null;
   isPkCandidate?: boolean;
   pkConfidence?: number | null;
+  pkCandidateEvidence?: Record<string, unknown> | null;
 }
 
 export interface ColumnStatisticsRow {
   columnId: string;
   nullCount: number;
+  nonMissingCount: number;
+  emptyStringCount: number;
+  whitespaceOnlyCount: number;
   nullPercentage: number;
   distinctCount: number;
   uniquenessRatio: number;
@@ -185,11 +189,17 @@ export interface CreateDatasetColumnInput {
   columnName: string;
   ordinalPosition: number;
   inferredType: string | null;
+  isPkCandidate: boolean;
+  pkConfidence: number | null;
+  pkCandidateEvidence?: Record<string, unknown>;
 }
 
 export interface CreateColumnStatisticsInput {
   columnId: string;
   nullCount: number;
+  nonMissingCount: number;
+  emptyStringCount: number;
+  whitespaceOnlyCount: number;
   nullPercentage: number;
   distinctCount: number;
   uniquenessRatio: number;
