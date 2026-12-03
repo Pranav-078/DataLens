@@ -3,77 +3,73 @@
 **Last updated:** 2026-12-04  
 **Active branch:** `audit/phase1-project-baseline`  
 **Base branch:** `main`  
-**Base commit:** `f17d00b515e1e53d264bc547695cab6feea7ee02`
+**Base commit:** `f17d00b515e1e53d264bc547695cab6feea7ee02`  
+**Pull request:** [#10 — Audit DataLens and make relationship inference failures observable](https://github.com/Pranav-078/DataLens/pull/10) (open, draft)
 
 ## Current phase
 
-**Phase 1 — Repository audit and relationship-inference observability hardening**
+**Phase 2 — Relationship inference edge-case coverage and developer setup documentation**
 
-## Verified completed in this session
+## Verified completed
 
-- [x] Confirmed connected repository: `Pranav-078/DataLens`.
-- [x] Confirmed default branch `main` and write/admin permissions.
-- [x] Inspected complete recursive repository tree.
-- [x] Reviewed README, Node API package scripts, CI workflow and recent commit history.
-- [x] Reviewed relationship inference algorithm, synthetic tests, ground-truth fixture tests, performance tests and benchmark implementation.
-- [x] Reviewed FastAPI profiling endpoint and upload validation source.
-- [x] Reviewed quality scoring implementation and its documented approximation.
-- [x] Reviewed relationship page and dashboard source.
-- [x] Checked latest main CI run `47188273196`; all five configured jobs concluded success.
-- [x] Created branch `audit/phase1-project-baseline` from `main`.
-- [x] Added `PROJECT_AUDIT.md` with source-based findings and explicit open verification items.
-- [x] Added `PROJECT_PROGRESS.md` as a persistent checkpoint.
-- [x] Replaced silent broad exception suppression in relationship parent/pair evaluation with contextual exception logs while preserving per-candidate isolation.
-- [x] Added an error-observability regression test that verifies a broken column is logged and a valid relationship is still returned.
-- [x] Added a regression test proving identifier matching preserves leading zeros (`00123` is not silently equated with `123`).
+- [x] Confirmed connected repository `Pranav-078/DataLens`, default branch `main`, and repository write/admin permissions.
+- [x] Created and maintained the isolated branch `audit/phase1-project-baseline`; no changes were made directly to `main`.
+- [x] Completed a source-based repository audit across the React frontend, Node/Express API, FastAPI/Pandas profiler, Prisma schema, relationship inference, quality scoring, evaluation harness, Docker Compose and CI.
+- [x] Added `PROJECT_AUDIT.md` and this progress checkpoint.
+- [x] Replaced silent relationship-candidate exception suppression with contextual exception logging and completion counters while preserving candidate-level isolation.
+- [x] Added regression coverage for observable candidate failures, preservation of valid relationships, and leading-zero identifier semantics.
+- [x] Added a mixed inferred-type regression case: integer parent identifiers versus string child identifiers, including zero-padded and non-numeric child values. This verifies exact string membership rather than implicit numeric coercion.
+- [x] Updated the inference module docstring to describe its actual observable error-handling behavior.
+- [x] Added Windows PowerShell setup, frontend, API and Python test commands to the README. These are documented instructions, not a claim of execution on a clean Windows host.
+- [x] Updated the audit to reflect the current implementation and actual CI evidence.
 
-## Files changed
+## CI evidence
 
-- `PROJECT_AUDIT.md` — initial evidence-based audit.
-- `PROJECT_PROGRESS.md` — this checkpoint.
-- `backend/python-engine/app/relationships/inference.py` — logs isolated parent-candidate and candidate-pair exceptions; records error counters in completion logs.
-- `backend/python-engine/tests/test_relationships_inference.py` — regression coverage for error visibility, candidate isolation, and leading-zero identifier semantics.
+GitHub Actions PR run **47192743156** completed with overall conclusion **success** for commit `1135c95dc5a0d6a727074c0e4048c1875b48723f`.
 
-## Commits and pull requests
+Successful jobs:
+- Python profiler tests
+- Node API build, tests and lint
+- React production build
+- Production Compose validation, image builds and smoke tests
 
-- Branch created: `audit/phase1-project-baseline`.
-- Audit/progress documentation commits: `ac8421b3d891fb7548b9f05333994b568de1710d`, `14dedccd07dab23f0dfde2927c83f06874dacfb7`.
-- Relationship observability implementation/test commits: `217faa1b1aaaf490d7a714bec29a2ae4ea6e8f77`, `fa714fefe06f510d482fd8641e798e805e1a997b`. Leading-zero regression commit: `a2ea3990c592360bd37b4aaaf33f151d2bbabb50`.
-- Pull request not yet opened; CI validation is pending.
-- No changes have been made to `main`.
+The Python dependency-lock refresh job was **skipped**, as expected for the pull-request event. This successful run predates the latest follow-up commits below, so the newest code and documentation changes still require a fresh CI run.
 
-## Test results
+## Latest follow-up commits
 
-The new observability and leading-zero regression tests have been added but have not yet run. A pull request CI run is required for verified branch test results. The latest GitHub Actions main run `47188273196` passed all five configured jobs; this is baseline evidence, not validation of the branch changes.
+- `443e0208f210b3defd6084c5a0616c4d5dcd2419` — inference error-handling docstring correction.
+- `594e19df6da3f4f995c00ce2c0ee314e97921b0f` — initial mixed-type test draft.
+- `3a6a0cbbd1ee745417c5e208a20d51336e80a23a` — corrected mixed integer/string identifier regression test.
+- `02e69923e26335329fd1d08845659465dbf9306a` — Windows PowerShell setup documentation.
+- `13b948ba8be39c5d21c28f2755e9681fd21e596a` — audit evidence and implementation status update.
 
-## Benchmark results
+## Accuracy and design limitations — still open
 
-No new benchmark was executed in this session. Existing benchmark tooling is present; no performance improvement is claimed.
+- Relationship confidence is a weighted heuristic score, not a calibrated probability.
+- The parent candidate minimum remains 20 distinct values. Legitimate small lookup/reference tables can therefore be missed; lowering this threshold without labeled false-positive evaluation is unsafe.
+- A 50% distinct-value containment floor can admit coincidental overlap in some domains.
+- Existing labeled relationship fixtures are synthetic and limited; they do not establish broad real-world precision/recall.
+- Composite-key relationship inference is not implemented in the inspected algorithm.
+- Quality scoring documents an issue-overlap approximation because full affected-row sets are not persisted.
+- Full browser-driven UI workflows, human relationship decision persistence, and target-host production behavior are not yet verified.
 
-## Known issues / blockers
+## Next execution tasks
 
-- Relationship inference now logs isolated exceptions with table/column context and records skip counters. Confirm the new regression test passes in CI.
-- Relationship confidence remains a documented heuristic, not a calibrated probability.
-- Existing labeled fixtures are synthetic and limited in scope.
-- Small parent tables (<20 distinct values), coincidental overlap, and mixed integer/string identifier semantics need more labeled coverage.
-- Quality score has a documented issue-level overlap/double-counting approximation.
-- Windows PowerShell clean-clone workflow is not yet verified.
-- Full UI/API interaction, human relationship decision workflow, production capacity and target-host deployment checks remain pending.
+1. Confirm the exact latest branch head and PR status, then inspect the updated diff.
+2. Wait for or trigger CI for the latest commits; inspect job conclusions and test output, not only the overall badge.
+3. Fix any genuine test or build failures without weakening correctness checks.
+4. Expand labeled evaluation fixtures for small parent tables, coincidental overlaps, nulls, duplicates, mixed types and competing candidate parents; report precision, recall, F1, false positives and false negatives.
+5. Continue route-by-route review of API authorization, validation, transaction behavior, upload cleanup, profiling timeouts and resource limits.
+6. Audit relationship graph/table filters and confirm/reject workflow against the actual UI and persistence model.
+7. Review RAG grounding, source citations, tenant isolation, provider failure handling and prompt-injection boundaries.
+8. Verify PowerShell commands on a clean Windows checkout when a Windows environment is available.
+9. Run representative profiling benchmarks and record runtime/memory without changing correctness thresholds.
+10. Keep the PR draft and do not merge until latest checks and review are satisfactory.
 
-## Exact next tasks
-
-1. Open a pull request from `audit/phase1-project-baseline` to `main` and review the exact diff.
-2. Run CI; fix any failures and capture actual Python test totals/skips.
-3. Add further regression tests for mixed inferred types and small parent tables.
-4. Expand labeled relationship fixtures for small keys, coincidental overlaps, nulls, duplicates and mixed types.
-5. Run labeled evaluation and report precision/recall/F1 and false-positive/false-negative counts.
-6. Continue route-by-route backend, frontend, Windows setup and security audits.
-7. Commit verified changes in small commits; do not merge until checks and review are satisfactory.
-
-## Safety rules
+## Safety and execution rules
 
 - Never push directly to `main`.
 - Never overwrite or delete user datasets or database volumes.
-- Never add secrets, local datasets, generated DB files, or virtual environments.
+- Never commit secrets, local datasets, generated database files or virtual environments.
+- Do not make destructive migrations, major architecture changes, or externally billable provider/deployment changes without explicit approval.
 - Never claim tests, benchmarks, accuracy or production readiness without actual evidence.
-- Ask before destructive migrations, major architecture changes, security-sensitive changes, or material external costs.
