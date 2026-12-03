@@ -298,7 +298,7 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
     # every source row so independent samples cannot create false negatives.
     relationships = infer_relationships(loaded_tables, result.tables)
     many_to_many_relationships = infer_many_to_many_relationships(loaded_tables, relationships)
-    primary_key_candidates = analyze_primary_key_candidates(loaded_tables, result.tables, profile_mode)
+    primary_key_candidates = analyze_primary_key_candidates(loaded_tables, result.tables, payload.profileMode)
     related_at = perf_counter()
     logger.info(
         "profile computation complete mode=%s tables=%d findings=%d relationships=%d many_to_many=%d primary_key_candidates=%d load_ms=%.1f profile_ms=%.1f adapter_ms=%.1f relationships_ms=%.1f total_ms=%.1f",
