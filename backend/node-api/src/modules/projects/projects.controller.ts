@@ -232,7 +232,8 @@ export async function getVersionRelationships(req: Request, res: Response) {
     primaryKeyCandidates,
     relationships: relationships.map((r) => ({
       id: r.id, parentTable: r.parentTableName, parentColumn: r.parentColumnName,
-      childTable: r.childTableName, childColumn: r.childColumnName,
+      parentColumns: r.parentColumnNames, childTable: r.childTableName, childColumn: r.childColumnName,
+      childColumns: r.childColumnNames,
       confidence: r.confidence, confidenceBand: r.confidenceBand, status: r.status,
       valueOverlap: r.valueOverlap, orphanCount: r.orphanCount,
       orphanPercentage: r.orphanPercentage, orphanExamples: r.orphanExamples, evidence: r.evidence,
