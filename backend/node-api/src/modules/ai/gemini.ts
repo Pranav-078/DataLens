@@ -68,7 +68,7 @@ export async function extractPdfText(buffer: Buffer): Promise<string> {
  * Stream Gemini text chunks from the server to the Node caller.
  * The API key stays in this module and is never sent to the browser.
  */
-export async function* generateTextStream(prompt: string): AsyncGenerator<string> {
+export async function* generateTextStream(prompt: string, callerSignal?: AbortSignal): AsyncGenerator<string> {
   if (!config.GEMINI_API_KEY) {
     throw new Error("Gemini is not configured. Add GEMINI_API_KEY to the server environment.");
   }
@@ -85,7 +85,9 @@ export async function* generateTextStream(prompt: string): AsyncGenerator<string
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.2, maxOutputTokens: 2048 },
       }),
-      signal: AbortSignal.timeout(config.GEMINI_TIMEOUT_MS),
+      signal: callerSignal
+        ? AbortSignal.any([AbortSignal.timeout(config.GEMINI_TIMEOUT_MS), callerSignal])
+        : AbortSignal.timeout(config.GEMINI_TIMEOUT_MS),
     }
   );
 
@@ -105,11 +107,17 @@ export async function* generateTextStream(prompt: string): AsyncGenerator<string
     if (!raw || raw === "[DONE]") return "";
     try {
       const payload = JSON.parse(raw) as any;
+      if (payload?.error?.message) {
+        throw new Error(String(payload.error.message));
+      }
       return payload?.candidates?.[0]?.content?.parts
         ?.map((part: { text?: string }) => part.text || "")
         .join("") || "";
-    } catch {
-      return "";
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new Error("Gemini returned a malformed streaming event.");
+      }
+      throw error;
     }
   };
 
