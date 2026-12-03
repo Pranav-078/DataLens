@@ -69,9 +69,9 @@ export interface DatasetColumnRow extends IdRow {
 export interface ColumnStatisticsRow {
   columnId: string;
   nullCount: number;
-  nonMissingCount: number;
-  emptyStringCount: number;
-  whitespaceOnlyCount: number;
+  nonMissingCount?: number;
+  emptyStringCount?: number;
+  whitespaceOnlyCount?: number;
   nullPercentage: number;
   distinctCount: number;
   uniquenessRatio: number;
@@ -189,8 +189,8 @@ export interface CreateDatasetColumnInput {
   columnName: string;
   ordinalPosition: number;
   inferredType: string | null;
-  isPkCandidate: boolean;
-  pkConfidence: number | null;
+  isPkCandidate?: boolean;
+  pkConfidence?: number | null;
   pkCandidateEvidence?: Record<string, unknown>;
 }
 
