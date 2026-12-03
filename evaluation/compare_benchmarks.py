@@ -24,6 +24,13 @@ def load(path: Path) -> dict[str, Any]:
     return report
 
 
+def load_memory(path: Path) -> dict[str, Any]:
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if "python_traced_peak_bytes" not in report.get("memory", {}):
+        raise ValueError(f"Unexpected memory benchmark report: {path}")
+    return report
+
+
 def delta_percent(before: float | int | None, after: float | int | None) -> float | None:
     if before is None or after is None or before == 0:
         return None
@@ -98,8 +105,8 @@ def main() -> int:
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
-    baseline_memory = load(args.baseline_memory) if args.baseline_memory else None
-    candidate_memory = load(args.candidate_memory) if args.candidate_memory else None
+    baseline_memory = load_memory(args.baseline_memory) if args.baseline_memory else None
+    candidate_memory = load_memory(args.candidate_memory) if args.candidate_memory else None
     report = compare(
         load(args.baseline),
         load(args.candidate),
