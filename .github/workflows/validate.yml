@@ -124,7 +124,7 @@ jobs:
             --repeat 3 --warmup 1 --output /tmp/datalens-benchmark/main.json
           python ../../evaluation/relationship_benchmark.py \
             --dataset-dir ../../fixtures/data/v1_clean \
-            --repeat 3 --warmup 1 --output /tmp/datalens-benchmark/candidate.json
+            --repeat 3 --warmup 1 --profile-inference --output /tmp/datalens-benchmark/candidate.json
           python ../../evaluation/memory_benchmark.py \
             --repo-root /tmp/datalens-main \
             --dataset-dir /tmp/datalens-main/fixtures/data/v1_clean \
