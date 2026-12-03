@@ -603,6 +603,12 @@ def analyze_primary_key_candidates(
                 and is_unique
                 and missing_percentage <= MAX_PARENT_NULL_PCT
             )
+            eligible_small_lookup_key = (
+                supported_type
+                and MIN_SMALL_LOOKUP_DISTINCT_COUNT <= source_profile.unique_count < MIN_PARENT_DISTINCT_COUNT
+                and is_unique
+                and missing_percentage <= MAX_PARENT_NULL_PCT
+            )
             is_primary_key_candidate = eligible_reference_key and no_missing_values
 
             rejection_reasons: list[str] = []
@@ -630,9 +636,14 @@ def analyze_primary_key_candidates(
                 + 0.10 * evidence_sufficiency,
                 6,
             )
+            review_notes = (
+                ["small_lookup_requires_exact_high_confidence_child_match"]
+                if eligible_small_lookup_key else []
+            )
             status = (
                 "primary_key_candidate" if is_primary_key_candidate
                 else "reference_key_candidate" if eligible_reference_key
+                else "small_lookup_key_candidate" if eligible_small_lookup_key
                 else "insufficient_evidence" if not enough_distinct_values or non_missing_count == 0
                 else "rejected"
             )
@@ -642,6 +653,8 @@ def analyze_primary_key_candidates(
                 "candidate_status": status,
                 "is_primary_key_candidate": is_primary_key_candidate,
                 "is_reference_key_candidate": eligible_reference_key,
+                "is_small_lookup_candidate": eligible_small_lookup_key,
+                "review_notes": review_notes,
                 "confidence": confidence,
                 "confidence_semantics": "heuristic_score_not_probability",
                 "inferred_type": source_profile.inferred_type,
