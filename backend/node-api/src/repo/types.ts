@@ -111,6 +111,8 @@ export interface InferredRelationshipRow extends IdRow {
   parentColumnId: string;
   childTableId: string;
   childColumnId: string;
+  parentColumnIds?: string[] | null;
+  childColumnIds?: string[] | null;
   confidence: number;
   confidenceBand: string;
   status: string;
@@ -256,6 +258,8 @@ export interface CreateInferredRelationshipInput {
   parentColumnId: string;
   childTableId: string;
   childColumnId: string;
+  parentColumnIds: string[];
+  childColumnIds: string[];
   confidence: number;
   confidenceBand: string;
   status: string;
