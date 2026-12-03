@@ -169,6 +169,50 @@ class StructuralColumnDetector:
         findings: List[Issue] = []
         hash_groups: Dict[str, List[str]] = defaultdict(list)
 
+        original_headers = frame.attrs.get("original_headers", [])
+        for position in frame.attrs.get("empty_header_positions", []):
+            if position >= len(frame.columns):
+                continue
+            column_name = str(frame.columns[position])
+            findings.append(
+                _issue(
+                    issue_type="empty_column_name",
+                    severity="warning",
+                    table=context.table,
+                    column=column_name,
+                    description=f"Column at position {position + 1} has an empty or whitespace-only header.",
+                    detector=self.name,
+                    confidence=1.0,
+                    details={"column_position": position, "original_header": original_headers[position] if position < len(original_headers) else ""},
+                )
+            )
+
+        for duplicate in frame.attrs.get("duplicate_headers", []):
+            positions = duplicate.get("positions", [])
+            if len(positions) < 2:
+                continue
+            first_position = positions[0]
+            for position in positions[1:]:
+                if position >= len(frame.columns) or first_position >= len(frame.columns):
+                    continue
+                findings.append(
+                    _issue(
+                        issue_type="duplicate_column_name",
+                        severity="warning",
+                        table=context.table,
+                        column=str(frame.columns[position]),
+                        description=f"CSV header '{duplicate.get('name', '')}' appears more than once.",
+                        detector=self.name,
+                        confidence=1.0,
+                        details={
+                            "original_header": duplicate.get("name", ""),
+                            "duplicate_of": str(frame.columns[first_position]),
+                            "column_position": position,
+                            "first_column_position": first_position,
+                        },
+                    )
+                )
+
         for column in frame.columns:
             name = str(column)
             series = frame[column]
