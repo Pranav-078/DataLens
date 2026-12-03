@@ -63,6 +63,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from itertools import combinations
 from typing import AbstractSet, Any, Optional
 import logging
 import re
@@ -92,6 +93,8 @@ PARENT_CANDIDATE_TYPES = frozenset({"integer", "string"})
 # Stage 1 — hard gates applied before any relationship can be scored.
 MAX_CHILD_NULL_PCT = 60.0
 MIN_CONTAINMENT = 0.50
+MIN_BRIDGE_PAIR_COVERAGE = 0.90
+MIN_BRIDGE_PAIR_ROWS = 20
 
 # Stage 4 — confidence weights. These four MUST sum to 1.0; see
 # test_relationships_inference.py's test asserting exactly that, so a
@@ -367,6 +370,109 @@ def _compute_containment(parent_series: pd.Series, child_series: pd.Series) -> _
 
 def _column_profiles_by_table(table_profiles: list[DatasetProfile]) -> dict[str, dict[str, ColumnProfile]]:
     return {dp.table: {cp.name: cp for cp in dp.columns} for dp in table_profiles}
+
+
+def _non_missing_mask(series: pd.Series) -> pd.Series:
+    values = series.astype("string")
+    normalized = values.str.strip().str.casefold()
+    return values.notna() & ~normalized.isin(_MISSING_TOKENS_CASEFOLD)
+
+
+def infer_many_to_many_relationships(
+    tables: dict[str, pd.DataFrame],
+    relationships: list[RelationshipCandidate],
+) -> list[dict[str, Any]]:
+    """Identify many-to-many links through exact, sufficiently complete bridge tables.
+
+    A many-to-many link is reported only when two independently inferred
+    one-to-many edges share a bridge table, both bridge columns repeat values,
+    at least 90% of bridge rows contain both keys, and every complete key pair
+    is unique. This avoids inferring M:N from value similarity alone.
+    """
+    by_bridge: dict[str, list[RelationshipCandidate]] = {}
+    for relationship in relationships:
+        if relationship.evidence.get("relationship_shape") != "one_to_many":
+            continue
+        by_bridge.setdefault(relationship.child_table, []).append(relationship)
+
+    groups: list[dict[str, Any]] = []
+    for bridge_table, edges in sorted(by_bridge.items()):
+        frame = tables.get(bridge_table)
+        if frame is None or len(edges) < 2 or len(frame) == 0:
+            continue
+
+        for left, right in combinations(
+            sorted(edges, key=lambda edge: (edge.parent_table, edge.parent_column, edge.child_column)),
+            2,
+        ):
+            if left.parent_table == right.parent_table:
+                continue
+            if left.child_column == right.child_column:
+                continue
+            if left.child_column not in frame.columns or right.child_column not in frame.columns:
+                continue
+
+            left_values = frame[left.child_column].astype("string")
+            right_values = frame[right.child_column].astype("string")
+            complete_mask = _non_missing_mask(left_values) & _non_missing_mask(right_values)
+            pair_count = int(complete_mask.sum())
+            pair_coverage = pair_count / len(frame)
+            if pair_count < MIN_BRIDGE_PAIR_ROWS or pair_coverage < MIN_BRIDGE_PAIR_COVERAGE:
+                continue
+
+            pairs = pd.DataFrame({
+                "left": left_values.loc[complete_mask],
+                "right": right_values.loc[complete_mask],
+            })
+            distinct_pair_count = int(len(pairs.drop_duplicates()))
+            if distinct_pair_count != pair_count:
+                continue
+
+            left_counts = pairs["left"].value_counts()
+            right_counts = pairs["right"].value_counts()
+            if len(left_counts) < 2 or len(right_counts) < 2:
+                continue
+            if int(left_counts.max()) <= 1 or int(right_counts.max()) <= 1:
+                continue
+
+            ordered_parents = sorted([
+                (left.parent_table, left.parent_column, left.child_column),
+                (right.parent_table, right.parent_column, right.child_column),
+            ])
+            group_id = bridge_table + "|" + "|".join(
+                ".".join((table, column, bridge_column))
+                for table, column, bridge_column in ordered_parents
+            )
+            group = {
+                "id": group_id,
+                "relationship_type": "many_to_many",
+                "left_parent_table": left.parent_table,
+                "left_parent_column": left.parent_column,
+                "right_parent_table": right.parent_table,
+                "right_parent_column": right.parent_column,
+                "bridge_table": bridge_table,
+                "left_bridge_column": left.child_column,
+                "right_bridge_column": right.child_column,
+                "bridge_row_count": int(len(frame)),
+                "complete_pair_rows": pair_count,
+                "distinct_pair_count": distinct_pair_count,
+                "pair_uniqueness_percentage": 100.0,
+                "pair_coverage_percentage": round(pair_coverage * 100.0, 3),
+                "left_parent_value_count": int(len(left_counts)),
+                "right_parent_value_count": int(len(right_counts)),
+                "max_rows_per_left_parent": int(left_counts.max()),
+                "max_rows_per_right_parent": int(right_counts.max()),
+                "evidence_semantics": (
+                    "Derived from two independently inferred one-to-many edges, "
+                    "complete bridge keys, repeated references on both sides, "
+                    "and unique composite bridge pairs."
+                ),
+            }
+            left.evidence.setdefault("many_to_many_groups", []).append(group)
+            right.evidence.setdefault("many_to_many_groups", []).append(group)
+            groups.append(group)
+
+    return sorted(groups, key=lambda group: group["id"])
 
 
 def infer_relationships(
