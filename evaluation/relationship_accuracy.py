@@ -141,7 +141,22 @@ def main() -> int:
     many_to_many = infer_many_to_many_relationships(tables, inferred)
     expected_many_to_many = expected_many_to_many_relationships(manifest, tables, expected)
     actual_many_to_many = {_many_to_many_key(item) for item in many_to_many}
-    report = evaluate_relationship_sets(expected, actual)
+    # The negative-class denominator is explicit: every directed pair of
+    # columns across two different tables is one candidate in this fixture.
+    # This is a structural evaluation universe, not every semantically
+    # plausible relationship in an arbitrary real dataset.
+    candidate_universe = {
+        (parent_table, parent_column, child_table, child_column)
+        for parent_table, parent_frame in tables.items()
+        for child_table, child_frame in tables.items()
+        if parent_table != child_table
+        for parent_column in parent_frame.columns
+        for child_column in child_frame.columns
+    }
+    report = evaluate_relationship_sets(expected, actual, candidate_universe)
+    report["negative_class_denominator"] = (
+        "all directed cross-table column pairs in the supplied dataset"
+    )
     report["many_to_many_metrics"] = evaluate_relationship_sets(
         expected_many_to_many, actual_many_to_many
     )
