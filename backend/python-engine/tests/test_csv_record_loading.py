@@ -23,5 +23,6 @@ def test_quote_aware_filter_preserves_delimiters_and_escaped_quotes():
 
 def test_pandas_c_parser_keeps_whitespace_only_single_column_records():
     tab = chr(9)
-    frame = _load_csv_string("value\\n   \\n" + tab + "\\ntext\\n")
+    newline = chr(10)
+    frame = _load_csv_string("value" + newline + "   " + newline + tab + newline + "text" + newline)
     assert frame["value"].tolist() == ["   ", tab, "text"]
