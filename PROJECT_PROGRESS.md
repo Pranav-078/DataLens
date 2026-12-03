@@ -123,3 +123,34 @@ The Python dependency-lock refresh job was **skipped**, as expected for the pull
 - [ ] General composite foreign-key inference and persistence are not implemented; current composite evidence is limited to bridge-table pairs.
 - [ ] Expand adversarial labelled fixtures and real-world ground truth before threshold changes or broad accuracy claims.
 - [ ] Full browser-driven frontend workflows, clean Windows checkout execution, target-host production deployment, load/capacity testing, and operational backup/restore verification remain outstanding.
+
+## Composite relationship implementation checkpoint — 2026-12-04
+
+**Status: implementation added; CI validation and remaining integration checks in progress.**
+
+- Added bounded 2–3 column composite foreign-key candidate inference to the existing Python relationship engine. Parent tuples must be fully populated and unique across the complete parent table; child tuple containment is exact and leading-zero safe.
+- Child partial-null tuples are reported separately; orphan counts and percentages are row-weighted over complete child tuples.
+- Search limits are explicit: maximum three key columns, eight child-column options per component, and 500 mappings per parent/child table pair.
+- Preserved source column order and pairing in the emitted relationship mapping.
+- Extended the Python profiler response and Node profiler client contract with ordered parent_columns and child_columns.
+- Added JSONB parent_column_ids / child_column_ids persistence columns with a migration that backfills existing single-column relationships. Legacy singular ID fields remain populated with the first component.
+- Updated relationship review identity to include the complete ordered column mapping, so confirm/reject decisions can survive recomputation of composite relationships.
+- Exposed all component column names through the version API and updated the relationship inspector, graph labels, search, and table view to show/filter every component.
+- Added Python inference regression fixtures for valid composite keys, partial-null child tuples, orphan counts, and duplicate composite parent tuples; added Node persistence coverage for ordered column IDs.
+- Latest known failing CI run 47211142683 identified two issues in the initial composite tests (source column ordering and a reverse-direction fixture ambiguity) and a Node test for missing-table handling. These were corrected in follow-up commits. Newer CI runs are being evaluated; do not mark this feature CI-green until a run on the current head succeeds.
+- Current implementation still needs adversarial composite-key fixtures, reverse-direction ambiguity handling, and a real PostgreSQL migration/persistence verification before it can be considered fully production-validated.
+
+### Remaining project gates (unchanged unless explicitly checked off above)
+
+- [ ] Latest-head CI passes all Python, Node, React, Compose and smoke-test jobs.
+- [ ] Add reviewed real-world relationship ground truth; synthetic fixtures are not proof of broad accuracy.
+- [ ] Expand adversarial single-column and composite relationship fixtures, including reciprocal candidate tables and misleading name similarities.
+- [ ] Resolve or explicitly retain/document the quality-score issue-overlap approximation.
+- [ ] Run representative large multi-table runtime and memory benchmarks.
+- [ ] Complete browser-driven end-to-end workflows for upload, profiling, dashboard, relationship review, and AI workspace.
+- [ ] Verify RAG grounding, citations, prompt injection resistance, and project isolation end to end.
+- [ ] Complete route-by-route authorization/security review and test cross-project isolation.
+- [ ] Execute clean Windows PowerShell setup on a Windows host.
+- [ ] Execute production deployment and backup/restore drills in the target environment.
+
+No changes were made directly to main; PR #10 remains open and draft.
