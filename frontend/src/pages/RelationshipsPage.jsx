@@ -48,6 +48,9 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
   const alternatives = Array.isArray(item.evidence?.other_candidate_parents)
     ? item.evidence.other_candidate_parents
     : [];
+  const uncertaintyReasons = Array.isArray(item.evidence?.uncertainty_reasons)
+    ? item.evidence.uncertainty_reasons
+    : [];
 
   return <aside className="panel rel-evidence-panel">
     <div className="rel-evidence-heading">
@@ -61,7 +64,7 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
     </div>
     <div className="rel-inspector-badges">
       <span className={"rel-confidence " + bandClass(item.confidenceBand)}>{humanize(item.confidenceBand || "candidate")} confidence</span>
-      <span className="rel-inferred-badge">Inferred · {item.evidence?.relationship_shape === "one_to_one" ? "1 to 1" : "1 to many"}</span>
+      <span className="rel-inferred-badge">{humanize(item.evidence?.verification_level || "inferred")} · {item.evidence?.relationship_shape === "one_to_one" ? "1 to 1" : "1 to many"}</span>
     </div>
     <div className="rel-inspector-metrics">
       <Metric title="CONFIDENCE" value={percent(item.confidence)} note="Heuristic score, not a probability"/>
@@ -74,6 +77,10 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
     {Array.isArray(item.orphanExamples) && item.orphanExamples.length > 0 && <section className="rel-inspector-section rel-orphan-box">
       <h3><CircleAlert size={14}/> Sample orphan values</h3>
       <div>{item.orphanExamples.map((value, index) => <code key={index}>{String(value)}</code>)}</div>
+    </section>}
+    {uncertaintyReasons.length > 0 && <section className="rel-inspector-section rel-uncertainty-box">
+      <h3><CircleAlert size={14}/> Evidence limitations</h3>
+      <ul>{uncertaintyReasons.map((reason, index) => <li key={index}>{humanize(reason)}</li>)}</ul>
     </section>}
     {scoreTerms.length > 0 && <section className="rel-inspector-section">
       <h3>Confidence score breakdown</h3>
