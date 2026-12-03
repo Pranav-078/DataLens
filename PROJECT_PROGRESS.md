@@ -99,3 +99,27 @@ The Python dependency-lock refresh job was **skipped**, as expected for the pull
 - Never commit secrets, local datasets, generated database files or virtual environments.
 - Do not make destructive migrations, major architecture changes, or externally billable provider/deployment changes without explicit approval.
 - Never claim tests, benchmarks, accuracy or production readiness without actual evidence.
+
+## Latest follow-up — 2026-12-04
+
+- Corrected the relationship accuracy CLI report writer to append an actual newline, not a literal backslash-n sequence.
+- Added an end-to-end CLI regression test that writes the clean-fixture report to disk, parses it as JSON, and checks exact foreign-key and many-to-many fixture metrics.
+- Extended relationship metric reporting with false-negative rate. False-positive rate, true negatives and accuracy are emitted only when an explicit candidate universe is provided; otherwise these fields remain null rather than inventing a denominator.
+- The labelled fixture CLI now defines its foreign-key candidate universe as every directed cross-table column pair in the supplied dataset and records that denominator in the report. This interpretation assumes the supplied manifest is exhaustive; the synthetic fixture metrics are not production accuracy claims.
+- Added unit coverage for the explicit negative-class denominator and the undefined-denominator case.
+- Changes were committed to the existing branch in sequential commits; no new branch, schema migration, or duplicate feature module was created.
+- Latest branch commit at this checkpoint: `e63c1a120fbfeb6d490086483f20b63a5304229a`. A new Actions run for this exact commit has not yet appeared in the workflow-run lookup, so these latest metric changes remain unverified by CI.
+
+## Newly completed implementation items
+
+- [x] Relationship evaluation CLI writes parseable JSON with a trailing newline.
+- [x] CLI report has a regression test for disk output and exact clean-fixture FK/M:N metrics.
+- [x] Metrics expose false-negative rate and calculate false-positive rate/accuracy only with a documented candidate universe.
+- [x] Evaluation documentation defines the denominator semantics and warns against comparing rates across different universes.
+
+## Still open
+
+- [ ] Run the latest Python tests and CI on the current branch head.
+- [ ] General composite foreign-key inference and persistence are not implemented; current composite evidence is limited to bridge-table pairs.
+- [ ] Expand adversarial labelled fixtures and real-world ground truth before threshold changes or broad accuracy claims.
+- [ ] Full browser-driven frontend workflows, clean Windows checkout execution, target-host production deployment, load/capacity testing, and operational backup/restore verification remain outstanding.
