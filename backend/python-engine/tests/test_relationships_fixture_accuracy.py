@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from app.relationships.inference import infer_relationships
+from app.relationships.inference import infer_many_to_many_relationships, infer_relationships
 from datasage_profiler.engine import DataProfiler
 
 
@@ -86,6 +86,44 @@ def _expected_relationships_with_valid_parent_keys(
     return valid
 
 
+def _many_to_many_key(item: dict) -> tuple[str, ...]:
+    endpoints = sorted([
+        (item["left_parent_table"], item["left_parent_column"], item["left_bridge_column"]),
+        (item["right_parent_table"], item["right_parent_column"], item["right_bridge_column"]),
+    ])
+    return (
+        endpoints[0][0], endpoints[0][1],
+        endpoints[1][0], endpoints[1][1],
+        item["bridge_table"], endpoints[0][2], endpoints[1][2],
+    )
+
+
+def _expected_many_to_many(version: str) -> set[tuple[str, ...]]:
+    tables = _load_fixture_version(version)
+    manifest = json.loads(GROUND_TRUTH_PATH.read_text(encoding="utf-8"))
+    valid_edges = _expected_relationships_with_valid_parent_keys(version)
+    expected = set()
+    for item in manifest.get("many_to_many_bridges", []):
+        left = (
+            item["left_parent_table"], item["left_parent_column"],
+            item["bridge_table"], item["left_bridge_column"],
+        )
+        right = (
+            item["right_parent_table"], item["right_parent_column"],
+            item["bridge_table"], item["right_bridge_column"],
+        )
+        if left in valid_edges and right in valid_edges and item["bridge_table"] in tables:
+            expected.add(_many_to_many_key(item))
+    return expected
+
+
+def _actual_many_to_many(tables: dict[str, pd.DataFrame]) -> set[tuple[str, ...]]:
+    profiles = DataProfiler().profile(tables)
+    inferred = infer_relationships(tables, profiles.tables)
+    groups = infer_many_to_many_relationships(tables, inferred)
+    return {_many_to_many_key(group) for group in groups}
+
+
 def test_clean_fixture_detects_all_declared_foreign_keys_without_extras():
     tables = _load_fixture_version("v1_clean")
     expected = _expected_relationships()
@@ -122,3 +160,35 @@ def test_dirty_fixture_only_reports_relationships_with_valid_parent_keys():
 def test_fixture_ground_truth_has_seven_distinct_foreign_keys():
     expected = _expected_relationships()
     assert len(expected) == 7
+
+def test_clean_fixture_detects_declared_many_to_many_bridges_without_extras():
+    tables = _load_fixture_version("v1_clean")
+    expected = _expected_many_to_many("v1_clean")
+    actual = _actual_many_to_many(tables)
+
+    assert len(expected) == 2
+    assert actual == expected, (
+        f"Many-to-many precision/recall mismatch. "
+        f"Missing={sorted(expected - actual)}; unexpected={sorted(actual - expected)}"
+    )
+
+
+def test_dirty_fixture_preserves_many_to_many_bridges_with_valid_parent_keys():
+    tables = _load_fixture_version("v2_dirty")
+    expected = _expected_many_to_many("v2_dirty")
+    actual = _actual_many_to_many(tables)
+
+    assert actual == expected
+
+
+def test_schema_drift_fixture_preserves_many_to_many_bridges():
+    tables = _load_fixture_version("v3_schema_drift")
+    expected = _expected_many_to_many("v3_schema_drift")
+    actual = _actual_many_to_many(tables)
+
+    assert actual == expected
+
+
+def test_fixture_ground_truth_declares_two_many_to_many_bridges():
+    manifest = json.loads(GROUND_TRUTH_PATH.read_text(encoding="utf-8"))
+    assert len(manifest["many_to_many_bridges"]) == 2
