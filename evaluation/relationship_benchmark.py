@@ -62,8 +62,12 @@ def run_once(tables: dict[str, pd.DataFrame]) -> dict[str, Any]:
 
     relationship_started = time.perf_counter()
     relationships = infer_relationships(tables, profiles.tables)
+    relationship_inference_ms = (time.perf_counter() - relationship_started) * 1000
+
+    many_to_many_started = time.perf_counter()
     many_to_many = infer_many_to_many_relationships(tables, relationships)
-    relationship_ms = (time.perf_counter() - relationship_started) * 1000
+    many_to_many_detection_ms = (time.perf_counter() - many_to_many_started) * 1000
+    relationship_ms = relationship_inference_ms + many_to_many_detection_ms
 
     relationship_rows = []
     for item in relationships:
@@ -84,7 +88,9 @@ def run_once(tables: dict[str, pd.DataFrame]) -> dict[str, Any]:
 
     return {
         "profile_ms": round(profile_ms, 3),
-        "relationship_inference_ms": round(relationship_ms, 3),
+        "relationship_inference_ms": round(relationship_inference_ms, 3),
+        "many_to_many_detection_ms": round(many_to_many_detection_ms, 3),
+        "relationship_analysis_ms": round(relationship_ms, 3),
         "profile_and_inference_ms": round(profile_ms + relationship_ms, 3),
         "relationship_count": len(relationships),
         "relationships": relationship_rows,
@@ -110,6 +116,8 @@ def build_report(
     runs = [run_once(tables) for _ in range(repeat)]
     profile_times = [run["profile_ms"] for run in runs]
     inference_times = [run["relationship_inference_ms"] for run in runs]
+    many_to_many_times = [run["many_to_many_detection_ms"] for run in runs]
+    analysis_times = [run["relationship_analysis_ms"] for run in runs]
     combined_times = [run["profile_and_inference_ms"] for run in runs]
 
     rows_by_table = {name: len(frame) for name, frame in tables.items()}
@@ -152,6 +160,10 @@ def build_report(
             "profiling_samples": profile_times,
             "relationship_inference_median": median(inference_times),
             "relationship_inference_samples": inference_times,
+            "many_to_many_detection_median": median(many_to_many_times),
+            "many_to_many_detection_samples": many_to_many_times,
+            "relationship_analysis_median": median(analysis_times),
+            "relationship_analysis_samples": analysis_times,
             "profile_plus_inference_median": median(combined_times),
             "profile_plus_inference_samples": combined_times,
         },
