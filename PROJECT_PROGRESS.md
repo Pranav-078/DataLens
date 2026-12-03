@@ -46,6 +46,8 @@ The Python dependency-lock refresh job was **skipped**, as expected for the pull
 - `97ea32704c2162b809059a91a7ccadde5e9c7583` — keep profiler timeout active through response-body parsing.
 - `01e07dbfca463bb0586ff3c5ce5d606827b1758a` — stalled response-body timeout regression test.
 - `1b221c68c67c8f01930c46dc04772e45b90f7ce1` — classify any aborted fetch/body read as a timeout using the abort signal.
+- `c33f55cb395ca6651dd7aa91c12600e28410f275` — record the local abort smoke test and validation limits.
+- `0fa21680188891c60f2e87a34d6137a2805e2400` — document upload memory/concurrency/partial-file cleanup risks.
 - A local Node built-in fetch smoke test (Node v22.16.0 in this environment) confirmed that aborting after response headers rejects `response.json()` with `AbortError`. This verifies the runtime behavior used by the fix, but is not a substitute for the repository's Node 24 test suite.
 
 ## Accuracy and design limitations — still open
@@ -57,6 +59,9 @@ The Python dependency-lock refresh job was **skipped**, as expected for the pull
 - Composite-key relationship inference is not implemented in the inspected algorithm.
 - Quality scoring documents an issue-overlap approximation because full affected-row sets are not persisted.
 - Full browser-driven UI workflows, human relationship decision persistence, and target-host production behavior are not yet verified.
+- CSV uploads use memory storage with defaults of 50 MiB/file, 10 files and 100 MiB aggregate request body; the concurrency guard is process-local, not distributed.
+- The upload service marks a failed version/job but the storage writer has no explicit partial-batch cleanup. Retention versus rollback needs a deliberate, tested policy.
+- The profiler timeout default is 5 seconds; larger upload/profiling workloads need representative timing and memory benchmarks before changing it.
 
 ## Next execution tasks
 
