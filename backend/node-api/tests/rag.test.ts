@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   applyRerankOrder,
+  CitationMarkerSanitizer,
   evaluateRetrieval,
+  sanitizeCitationMarkers,
   reciprocalRankFusion,
   splitTextIntoChunks,
   type RankedChunk,
@@ -63,6 +65,29 @@ describe("safe reranking", () => {
     const result = applyRerankOrder(candidates, ["c", "not-a-candidate", "c", "a"]);
 
     expect(result.map(item => item.id)).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("citation validation", () => {
+  it("preserves only citation markers backed by retrieved sources", () => {
+    expect(sanitizeCitationMarkers("Grounded [D1], invented [D2], malformed [Dabc].", 1))
+      .toBe("Grounded [D1], invented [unverified citation], malformed [unverified citation].");
+    expect(sanitizeCitationMarkers("No source [D1].", 0))
+      .toBe("No source [unverified citation].");
+  });
+
+  it("validates citation markers split across streaming chunks", () => {
+    const sanitizer = new CitationMarkerSanitizer(1);
+    expect(sanitizer.push("Evidence [D")).toBe("Evidence ");
+    expect(sanitizer.push("1] and [D2")).toBe("[D1] and ");
+    expect(sanitizer.push("]")).toBe("[unverified citation]");
+    expect(sanitizer.finish()).toBe("");
+  });
+
+  it("does not emit an incomplete citation marker at end of stream", () => {
+    const sanitizer = new CitationMarkerSanitizer(1);
+    expect(sanitizer.push("Text [D")).toBe("Text ");
+    expect(sanitizer.finish()).toBe("[unverified citation]");
   });
 });
 
