@@ -244,6 +244,7 @@ export async function rebuildVersionRelationships(req: Request, res: Response) {
     versionId,
     tableCount: result.tableCount,
     relationshipCount: result.relationships.length,
+    manyToManyRelationships: result.manyToManyRelationships ?? [],
     message: result.relationships.length
       ? `Rebuilt ${result.relationships.length} relationship(s) from saved CSV files.`
       : "Rebuild completed. No relationships met the current confidence and containment thresholds.",
