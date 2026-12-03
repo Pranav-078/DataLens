@@ -1,6 +1,6 @@
 .PHONY: help install install-node install-python dev down \
         test test-node test-python test-eval typecheck \
-        generate-data evaluate migrate clean
+        generate-data evaluate benchmark-relationships migrate clean
 
 help:
 	@echo "DataLens — common commands"
@@ -18,6 +18,7 @@ help:
 	@echo ""
 	@echo "  make generate-data   Regenerate data/clean and data/corrupted deterministically"
 	@echo "  make evaluate        Run the detector evaluation harness against data/corrupted"
+	@echo "  make benchmark-relationships  Measure profiling and relationship inference speed"
 	@echo ""
 	@echo "  make clean           Remove all generated/installed artifacts"
 
@@ -66,6 +67,9 @@ generate-data:
 
 evaluate:
 	backend/python-engine/.venv/bin/python evaluation/detector_eval.py
+
+benchmark-relationships:
+	backend/python-engine/.venv/bin/python evaluation/relationship_benchmark.py --dataset-dir fixtures/data/v1_clean --repeat 5
 
 # ── cleanup ──────────────────────────────────────────────────────────────
 
