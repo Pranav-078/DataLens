@@ -86,7 +86,8 @@ from datasage_profiler.utils import is_null_value
 
 # Stage 0 — what makes a column a plausible parent/primary key.
 MIN_PARENT_UNIQUENESS = 1.0
-MAX_PARENT_NULL_PCT = 0.10
+# _missing_percentage returns percentage points (0–100), not a 0–1 ratio.
+MAX_PARENT_NULL_PCT = 10.0
 MIN_PARENT_DISTINCT_COUNT = 20
 MIN_SMALL_LOOKUP_DISTINCT_COUNT = 3
 MIN_SMALL_LOOKUP_CHILD_ROWS = 20
