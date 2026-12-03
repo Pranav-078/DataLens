@@ -171,6 +171,20 @@ export async function getVersionRelationships(req: Request, res: Response) {
   const { projectId, versionId } = req.params as { projectId: string; versionId: string };
   const relationships = await getRelationships(db, projectId, versionId);
   const tables = await getTablesWithColumns(db, projectId, versionId);
+  const manyToManyById = new Map<string, Record<string, unknown>>();
+  for (const relationship of relationships) {
+    const evidence = relationship.evidence;
+    if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) continue;
+    const groups = (evidence as Record<string, unknown>).many_to_many_groups;
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups) {
+      if (!group || typeof group !== "object" || Array.isArray(group)) continue;
+      const record = group as Record<string, unknown>;
+      if (typeof record.id === "string") manyToManyById.set(record.id, record);
+    }
+  }
+  const manyToManyRelationships = [...manyToManyById.values()]
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
   res.status(200).json({
     versionId,
     tables: tables.map(t => ({
@@ -181,6 +195,7 @@ export async function getVersionRelationships(req: Request, res: Response) {
         uniquenessRatio: c.statistics?.uniquenessRatio ?? null,
       })),
     })),
+    manyToManyRelationships,
     relationships: relationships.map((r) => ({
       id: r.id, parentTable: r.parentTableName, parentColumn: r.parentColumnName,
       childTable: r.childTableName, childColumn: r.childColumnName,
