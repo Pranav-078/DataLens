@@ -729,9 +729,27 @@ def _evaluate_pair(
         else "one_to_many"
     )
 
+    matched_row_count = max(0, containment_result.child_checked_count - containment_result.orphan_count)
+    uncertainty_reasons: list[str] = []
+    if containment_result.orphan_count:
+        uncertainty_reasons.append("some_non_null_child_rows_do_not_match_the_parent_key")
+    if type_score < 1.0:
+        uncertainty_reasons.append("parent_and_child_data_types_are_compatible_but_not_identical")
+    if name_sim < 0.5:
+        uncertainty_reasons.append("column_names_provide_weak_semantic_support")
+    if _missing_percentage(parent_profile) > 0:
+        uncertainty_reasons.append("parent_key_contains_missing_values")
+    if child_missing_percentage > 0:
+        uncertainty_reasons.append("child_column_contains_missing_values")
+
     evidence = {
         "parent_uniqueness": round(parent_profile.unique_count / parent_profile.non_null_count, 6),
         "parent_distinct_count": parent_profile.unique_count,
+        "parent_non_null_count": parent_profile.non_null_count,
+        "parent_unique_count": parent_profile.unique_count,
+        "parent_duplicate_key_values_count": sum(1 for count in parent_values.values() if count > 1),
+        "parent_duplicate_rows_count": sum(max(0, count - 1) for count in parent_values.values()),
+        "parent_key_is_unique": parent_profile.unique_count == parent_profile.non_null_count,
         "parent_null_percentage": parent_profile.null_percentage,
         "parent_missing_percentage": _missing_percentage(parent_profile),
         "parent_null_count": parent_profile.null_count,
@@ -751,8 +769,16 @@ def _evaluate_pair(
         ),
         "child_checked_count": containment_result.child_checked_count,
         "matched_child_values": containment_result.matched_distinct_count,
+        "matched_distinct_count": containment_result.matched_distinct_count,
         "unmatched_distinct_child_values": containment_result.orphan_distinct_count,
+        "unmatched_distinct_count": containment_result.orphan_distinct_count,
+        "matched_row_count": matched_row_count,
         "unmatched_child_rows": containment_result.orphan_count,
+        "unmatched_row_count": containment_result.orphan_count,
+        "referential_integrity_ratio": (
+            round(matched_row_count / containment_result.child_checked_count, 6)
+            if containment_result.child_checked_count else None
+        ),
         "child_non_null_count": containment_result.child_checked_count,
         "parent_row_count": (
             parent_profile.non_null_count + parent_profile.null_count
@@ -760,6 +786,20 @@ def _evaluate_pair(
         ),
         "parent_duplicate_key_count": sum(1 for count in parent_values.values() if count > 1),
         "relationship_shape": relationship_shape,
+        "cardinality_evidence": {
+            "parent_distinct_count": parent_profile.unique_count,
+            "child_distinct_count": child_profile.unique_count,
+            "child_duplicate_rows": max(0, containment_result.child_checked_count - child_profile.unique_count),
+            "shape": relationship_shape,
+        },
+        "normalization_method": "exact_string",
+        "normalization_collision_count": 0,
+        "verification_level": (
+            "strong_inferred" if confidence >= 0.85
+            else "moderate_inferred" if confidence >= 0.65
+            else "weak_inferred"
+        ),
+        "uncertainty_reasons": uncertainty_reasons,
         "statistics_source": "full_source",
         "confidence_semantics": "heuristic_score_not_probability",
         "parent_type": parent_profile.inferred_type,
