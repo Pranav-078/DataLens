@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
-  getVersionRelationships, rebuildVersionRelationships, getApiError
+  getVersionRelationships, rebuildVersionRelationships, updateVersionRelationshipStatus, getApiError
 } from "../services/api";
 
 const n = value => Number(value ?? 0);
@@ -32,7 +32,7 @@ function formatEvidence(key, value) {
   return String(value);
 }
 
-function EvidencePanel({ item }) {
+function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
   if (!item) return <aside className="panel rel-evidence-panel rel-evidence-empty">
     <div className="rel-evidence-empty-icon"><Workflow size={23}/></div>
     <h3>Select a relationship</h3>
@@ -52,7 +52,7 @@ function EvidencePanel({ item }) {
   return <aside className="panel rel-evidence-panel">
     <div className="rel-evidence-heading">
       <div><span className="eyebrow">RELATIONSHIP INSPECTOR</span><h2>Evidence details</h2></div>
-      <span className="rel-inspector-status"><i/> Selected</span>
+      <span className="rel-inspector-status"><i/> {humanize(item.status || "inferred")}</span>
     </div>
     <div className="rel-inspector-route">
       <span className="rel-inspector-endpoint"><small>PARENT</small><strong>{item.parentTable}</strong><code>{item.parentColumn}</code></span>
@@ -89,7 +89,15 @@ function EvidencePanel({ item }) {
         <span>{candidate.parent_table}.{candidate.parent_column}</span><strong>{percent(candidate.confidence)}</strong>
       </div>)}</div>
     </section>}
-    <div className="rel-evidence-advisory"><ShieldCheck size={15}/><span>This is an inferred relationship, not an enforced database constraint. Validate it before using it as a verified key.</span></div>
+    <div className="rel-review-actions">
+      {item.status !== "confirmed" && <button type="button" className="primary-button" disabled={isUpdating} onClick={() => onUpdateStatus(item.id, "confirmed")}>
+        {isUpdating ? "Saving…" : "Confirm relationship"}
+      </button>}
+      {item.status !== "rejected" && <button type="button" className="secondary-button" disabled={isUpdating} onClick={() => onUpdateStatus(item.id, "rejected")}>
+        Reject relationship
+      </button>}
+    </div>
+    <div className="rel-evidence-advisory"><ShieldCheck size={15}/><span>Confirmation records your review; it does not create an enforced database constraint. Rejected candidates remain stored for auditability.</span></div>
   </aside>;
 }
 
@@ -273,6 +281,7 @@ export function RelationshipsPage({ projectId, versionId }) {
   const [filter, setFilter] = useState("all");
   const [view, setView] = useState("graph");
   const [rebuilding, setRebuilding] = useState(false);
+  const [updatingRelationship, setUpdatingRelationship] = useState(false);
   const [notice, setNotice] = useState("");
 
   const load = async () => {
@@ -289,6 +298,24 @@ export function RelationshipsPage({ projectId, versionId }) {
       setError(getApiError(err));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const updateRelationshipStatus = async (relationshipId, status) => {
+    if (!projectId || !versionId || updatingRelationship) return;
+    setUpdatingRelationship(true);
+    setError("");
+    setNotice("");
+    try {
+      await updateVersionRelationshipStatus(projectId, versionId, relationshipId, status);
+      setItems(current => current.map(item =>
+        String(item.id) === String(relationshipId) ? { ...item, status } : item
+      ));
+      setNotice(status === "confirmed" ? "Relationship confirmed and saved." : "Relationship rejected and saved.");
+    } catch (err) {
+      setError(getApiError(err));
+    } finally {
+      setUpdatingRelationship(false);
     }
   };
 
@@ -381,7 +408,7 @@ export function RelationshipsPage({ projectId, versionId }) {
         {!loading && view === "table" && <TableView tables={tables} items={visible} focusedTable={focusedTable} selectedId={selectedItem?.id} onFocusTable={focusTable} onSelectRelationship={selectRelationship}/>}
         <div className="rel-integrity-note"><ShieldCheck size={15}/> Inferred links are advisory. Validate them before treating them as enforced primary or foreign keys.</div>
       </section>
-      <EvidencePanel item={selectedItem}/>
+      <EvidencePanel item={selectedItem} onUpdateStatus={updateRelationshipStatus} isUpdating={updatingRelationship}/>
     </div>
   </div>;
 }
