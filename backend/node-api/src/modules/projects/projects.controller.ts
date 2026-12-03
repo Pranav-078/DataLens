@@ -118,15 +118,34 @@ export async function getIssues(req: Request, res: Response) {
   const { projectId, versionId } = req.params as { projectId: string; versionId: string };
   const page = parsePositiveIntOr(req.query.page, 1);
   const pageSize = parsePositiveIntOr(req.query.pageSize, DEFAULT_PAGE_SIZE);
+  const severityValue = typeof req.query.severity === "string" ? req.query.severity : "";
+  const allowedSeverities = new Set(["critical", "high", "medium", "low"]);
+  if (severityValue && !allowedSeverities.has(severityValue)) {
+    res.status(400).json({
+      error: { code: "VALIDATION_FAILED", message: "Severity must be critical, high, medium, or low." },
+    });
+    return;
+  }
+  const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+  if (search.length > 120) {
+    res.status(400).json({
+      error: { code: "VALIDATION_FAILED", message: "Issue search text must be 120 characters or fewer." },
+    });
+    return;
+  }
 
-  const result = await getQualityIssuesPaged(db, projectId, versionId, page, pageSize);
+  const result = await getQualityIssuesPaged(
+    db, projectId, versionId, page, pageSize, severityValue || undefined, search || undefined
+  );
 
   res.status(200).json({
     versionId,
     page: result.page,
     pageSize: result.pageSize,
     totalCount: result.totalCount,
+    totalCountAll: result.totalCountAll,
     totalPages: result.totalPages,
+    severityCounts: result.severityCounts,
     issues: result.items.map((i) => ({
       id: i.id,
       tableId: i.tableId,
