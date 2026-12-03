@@ -39,6 +39,7 @@ export interface DatasetVersionRow extends IdRow {
   projectId?: string;
   versionNumber: number;
   status: string;
+  profileMode?: string;
   label?: string | null;
   createdAt?: Date;
 }
