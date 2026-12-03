@@ -120,10 +120,10 @@ If PowerShell blocks virtual-environment activation, either use the current-sess
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-`.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 ```
 
-To run Node API checks (with Node.js 24.x):
+Open a new PowerShell window at the repository root before running the following API checks (with Node.js 24.x):
 
 ```powershell
 Set-Location backend/node-api
@@ -134,7 +134,7 @@ npm test
 npm run lint
 ```
 
-To build-check the frontend separately:
+Open another PowerShell window at the repository root to build-check the frontend separately:
 
 ```powershell
 Set-Location frontend
