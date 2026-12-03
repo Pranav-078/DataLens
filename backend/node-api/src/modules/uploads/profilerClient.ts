@@ -244,7 +244,7 @@ async function postToProfiler<T>(path: string, requestBody: unknown, isValidResp
         signal: controller.signal,
       });
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") {
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
         throw Errors.profilerTimeout(config.PROFILER_TIMEOUT_MS, err);
       }
       // Connection refused, DNS failure, ECONNRESET, etc. — the service is
@@ -274,7 +274,7 @@ async function postToProfiler<T>(path: string, requestBody: unknown, isValidResp
       // fetch() resolves at headers; response.json() can still stall.
       body = await response.json();
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") {
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
         throw Errors.profilerTimeout(config.PROFILER_TIMEOUT_MS, err);
       }
       throw Errors.profilerBadResponse("response body was not valid JSON", err);
