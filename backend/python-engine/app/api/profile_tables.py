@@ -103,6 +103,8 @@ class PrimaryKeyCandidatePayload(BaseModel):
     candidate_status: str
     is_primary_key_candidate: bool
     is_reference_key_candidate: bool
+    is_small_lookup_candidate: bool
+    review_notes: list[str]
     confidence: float
     confidence_semantics: str
     inferred_type: str
