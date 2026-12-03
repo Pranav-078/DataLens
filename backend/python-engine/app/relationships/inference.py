@@ -737,8 +737,7 @@ def _evaluate_pair(
     parent_raw_values = list(parent_values)
     normalization_methods = ["exact_string"]
     if raw_containment.containment < 1.0:
-        if parent_profile.inferred_type == "string" or child_profile.inferred_type == "string":
-            normalization_methods.append("trim_whitespace")
+        normalization_methods.append("trim_whitespace")
         if parent_profile.inferred_type == "string" and child_profile.inferred_type == "string":
             normalization_methods.append("trim_whitespace_casefold")
 
