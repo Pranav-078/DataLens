@@ -139,6 +139,45 @@ export function applyRerankOrder<T extends { id: string }>(
   return ordered;
 }
 
+/** Replace model-generated document markers that do not exist in this turn's sources. */
+export function sanitizeCitationMarkers(answer: string, sourceCount: number): string {
+  const withValidatedMarkers = answer.replace(/\[D(\d+)\]/g, (marker, rawIndex: string) => {
+    const index = Number(rawIndex);
+    return Number.isInteger(index) && index >= 1 && index <= sourceCount
+      ? marker
+      : "[unverified citation]";
+  });
+  return withValidatedMarkers.replace(/\[D[^\]\r\n]{0,64}\]/g, "[unverified citation]");
+}
+
+/**
+ * Streaming-safe citation validation. Incomplete citation suffixes are held
+ * until the next chunk so split markers cannot bypass source validation.
+ */
+export class CitationMarkerSanitizer {
+  private pending = "";
+
+  constructor(private readonly sourceCount: number) {}
+
+  push(chunk: string): string {
+    const combined = this.pending + chunk;
+    const markerStart = combined.lastIndexOf("[D");
+    if (markerStart >= 0 && combined.indexOf("]", markerStart) < 0 &&
+        combined.length - markerStart <= 128) {
+      this.pending = combined.slice(markerStart);
+      return sanitizeCitationMarkers(combined.slice(0, markerStart), this.sourceCount);
+    }
+    this.pending = "";
+    return sanitizeCitationMarkers(combined, this.sourceCount);
+  }
+
+  finish(): string {
+    const tail = sanitizeCitationMarkers(this.pending, this.sourceCount);
+    this.pending = "";
+    return tail;
+  }
+}
+
 export function evaluateRetrieval(
   retrievedIds: string[],
   relevantIds: string[],
