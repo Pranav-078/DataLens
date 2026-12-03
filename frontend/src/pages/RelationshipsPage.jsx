@@ -401,6 +401,7 @@ export function RelationshipsPage({ projectId, versionId }) {
           </div>
           <span>Through <b>{group.bridge_table}</b></span>
           <small>{count(group.complete_pair_rows)} complete pairs · {count(group.distinct_pair_count)} unique pairs · {n(group.pair_coverage_percentage).toFixed(1)}% bridge coverage</small>
+          <span className={group.composite_key_candidate ? "rel-composite-key-status valid" : "rel-composite-key-status"}>{group.composite_key_candidate ? "Composite bridge key candidate" : "Bridge pair is not a complete composite key"}</span>
         </article>)}
       </div>
     </section>}
