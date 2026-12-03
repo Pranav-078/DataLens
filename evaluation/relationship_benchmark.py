@@ -161,6 +161,12 @@ def build_report(
             "deterministic_relationship_output": all(
                 run["relationships"] == runs[0]["relationships"] for run in runs[1:]
             ),
+            "many_to_many_count": runs[-1]["many_to_many_count"],
+            "many_to_many_relationships": runs[-1]["many_to_many_relationships"],
+            "deterministic_many_to_many_output": all(
+                run["many_to_many_relationships"] == runs[0]["many_to_many_relationships"]
+                for run in runs[1:]
+            ),
         },
         "accuracy_note": (
             "Timing only for arbitrary datasets. Relationship precision/recall "
