@@ -4,7 +4,7 @@ from fastapi import FastAPI
 
 from app.logging_config import configure_logging, logger
 from app.config import settings
-from app.api import health, profile_stub, profile_tables
+from app.api import health, profile_stub, profile_tables, profile_images
 
 configure_logging()
 
@@ -15,13 +15,12 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="DataSage Profiler", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="DataSage Profiler", version="0.2.0", lifespan=lifespan)
 
 app.include_router(health.router)
-# profile_stub.py already declares the full "/internal/profile" path, so no
-# prefix is added here — adding one would double it up.
+# profile_stub.py retains the legacy "/internal/profile" contract.
 app.include_router(profile_stub.router, tags=["internal"])
-# The real profiling endpoints are called by the Node upload and
-# relationship-rebuild services; Python remains stateless and returns results
-# for Node to persist in PostgreSQL.
+# The CSV profiler remains stateless; Node owns database persistence.
 app.include_router(profile_tables.router, tags=["internal"])
+# Private image-analysis routes are called only by the authenticated Node API.
+app.include_router(profile_images.router, tags=["internal"])
