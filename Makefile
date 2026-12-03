@@ -5,7 +5,7 @@
 help:
 	@echo "DataLens — common commands"
 	@echo ""
-	@echo "  make install         Install all dependencies (Node + Python x3 envs)"
+	@echo "  make install         Install Node and one shared Python environment"
 	@echo "  make dev             docker compose up --build (requires Docker)"
 	@echo "  make down            docker compose down"
 	@echo "  make migrate         Run Prisma migrations against the running db (requires Docker)"
@@ -29,8 +29,7 @@ install-node:
 	cd backend/node-api && npm install
 
 install-python:
-	cd backend/python-engine && python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
-	python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+	cd backend/python-engine && python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip && .venv/bin/python -m pip install -e ".[dev]"
 
 # ── docker ───────────────────────────────────────────────────────────────
 
@@ -51,10 +50,10 @@ test-node:
 	cd backend/node-api && npm run test
 
 test-python:
-	cd backend/python-engine && .venv/bin/pytest -v
+	cd backend/python-engine && .venv/bin/python -m pytest -v
 
 test-eval:
-	.venv/bin/pytest evaluation/tests/ -v
+	cd backend/python-engine && PYTHONPATH=../.. .venv/bin/python -m pytest ../../evaluation/tests -v
 
 typecheck:
 	cd backend/node-api && npx tsc -p tsconfig.json --noEmit
@@ -62,11 +61,11 @@ typecheck:
 # ── data / evaluation ────────────────────────────────────────────────────
 
 generate-data:
-	.venv/bin/python data/generators/make_clean_data.py
-	.venv/bin/python data/generators/corrupt_data.py
+	backend/python-engine/.venv/bin/python data/generators/make_clean_data.py
+	backend/python-engine/.venv/bin/python data/generators/corrupt_data.py
 
 evaluate:
-	.venv/bin/python evaluation/detector_eval.py
+	backend/python-engine/.venv/bin/python evaluation/detector_eval.py
 
 # ── cleanup ──────────────────────────────────────────────────────────────
 
