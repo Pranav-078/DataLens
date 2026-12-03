@@ -27,7 +27,7 @@ def test_relationship_metrics_handle_perfect_empty_prediction():
     result = evaluate_relationship_sets(set(), set())
     assert result["precision"] == 1.0
     assert result["recall"] == 1.0
-    assert result["f1"] == 0.0
+    assert result["f1"] == 1.0
 
 
 def test_relationship_metrics_zero_precision_when_predictions_are_only_false_positives():
