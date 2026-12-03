@@ -139,14 +139,14 @@ export async function persistProfilingOutcome(
     tableProfiles: TableProfileSummary[];
     aggregatedIssues: AggregatedQualityIssue[];
     relationships: ProfileRelationship[];
-    primaryKeyCandidates: PrimaryKeyCandidateInput[];
+    primaryKeyCandidates?: PrimaryKeyCandidateInput[];
   }
 ): Promise<void> {
   await db.$transaction(async (tx) => {
     // Columns + statistics, from Phase 1's own computed per-column profile.
     const columnIdByTableAndName: Record<string, string> = {};
     const primaryKeyCandidateByColumn = new Map(
-      params.primaryKeyCandidates.map(candidate => [
+      (params.primaryKeyCandidates ?? []).map(candidate => [
         `${candidate.table_name}\\u0000${candidate.column_name}`,
         candidate,
       ])
