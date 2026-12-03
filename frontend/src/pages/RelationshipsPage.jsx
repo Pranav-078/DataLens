@@ -331,7 +331,7 @@ export function RelationshipsPage({ projectId, versionId }) {
     try {
       const response = await rebuildVersionRelationships(projectId, versionId);
       await load();
-      const linkCount = response.data.relationships?.length ?? 0;
+      const linkCount = response.data.relationshipCount ?? response.data.relationships?.length ?? 0;
       const bridgeCount = response.data.manyToManyRelationships?.length ?? 0;
       setNotice(`Relationship rebuild completed: ${linkCount} link(s) and ${bridgeCount} many-to-many path(s) found.`);
     } catch (err) {
