@@ -195,11 +195,14 @@ class StructuralColumnDetector:
                 continue
 
             if profile.non_null_count > 0 and profile.unique_count == 1:
-                valid_values = [
-                    value for value in series.tolist()
-                    if not is_missing(value, context.config.missing_tokens)
-                    and not (isinstance(value, str) and (value == "" or value.strip() == ""))
-                ]
+                observed_value = next(
+                    (
+                        value for value in series
+                        if not is_missing(value, context.config.missing_tokens)
+                        and not (isinstance(value, str) and (value == "" or value.strip() == ""))
+                    ),
+                    None,
+                )
                 findings.append(
                     _issue(
                         issue_type="constant_column",
@@ -208,7 +211,7 @@ class StructuralColumnDetector:
                         column=name,
                         description=f"Column '{name}' contains only one distinct non-missing value.",
                         detector=self.name,
-                        observed_value=valid_values[0] if valid_values else None,
+                        observed_value=observed_value,
                         confidence=1.0,
                         details={
                             "distinct_count": profile.unique_count,
