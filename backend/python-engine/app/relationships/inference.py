@@ -16,8 +16,8 @@ operations, which is what "deterministic" means in this design: the same
 input tables always produce byte-identical output.
 
 ────────────────────────────────────────────────────────────────────────
-ALGORITHM (Phase 2 design, reusing the exact weights specified in the
-approved architecture review — see the relationship inference tests and repository documentation for the full writeup)
+ALGORITHM (deterministic relationship inference; confidence weights are
+locked by the regression tests below)
 ────────────────────────────────────────────────────────────────────────
 
 Stage 0 — parent candidates: a column qualifies as a PARENT (the "one"
@@ -79,8 +79,8 @@ from datasage_profiler.utils import is_missing
 # Named thresholds — Phase 2 design constants. Deliberately NOT scattered
 # as magic numbers through the code below; every gate references one of
 # these. None of these are claimed to be universally "correct" — they are
-# this project's documented starting point (see docs/phase2.md), tunable
-# in one place if real-world data ever shows they need adjusting.
+# this project's documented starting point, tunable in one place if
+# labelled real-world data ever shows they need adjusting.
 # ──────────────────────────────────────────────────────────────────────
 
 # Stage 0 — what makes a column a plausible parent/primary key.
@@ -203,7 +203,7 @@ def _is_parent_candidate(profile: ColumnProfile) -> bool:
         return False
     uniqueness_ratio = profile.unique_count / profile.non_null_count
     # A candidate labelled as a unique parent key must be genuinely unique;
-    # a 99% threshold silently admits duplicate identifiers on large tables.
+    # any duplicate identifier disqualifies a column as a valid parent key.
     if uniqueness_ratio < MIN_PARENT_UNIQUENESS:
         return False
     if profile.unique_count < MIN_PARENT_DISTINCT_COUNT:
