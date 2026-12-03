@@ -462,6 +462,27 @@ def infer_many_to_many_relationships(
             sorted(edges, key=lambda edge: (edge.parent_table, edge.parent_column, edge.child_column)),
             2,
         ):
+            bridge_column_cache: dict[tuple[str, str], tuple[list[Any], list[bool]]] = {}
+
+            def get_bridge_column_values(
+                column_name: str,
+                normalization_method: str,
+            ) -> tuple[list[Any], list[bool]]:
+                cache_key = (column_name, normalization_method)
+                cached = bridge_column_cache.get(cache_key)
+                if cached is not None:
+                    return cached
+
+                raw_values = frame[column_name].astype("string")
+                normalized_values = raw_values
+                if normalization_method in {"trim_whitespace", "trim_whitespace_casefold"}:
+                    normalized_values = normalized_values.str.strip()
+                if normalization_method == "trim_whitespace_casefold":
+                    normalized_values = normalized_values.str.casefold()
+                non_missing = _non_missing_mask(raw_values).to_numpy(dtype=bool).tolist()
+                cached = (normalized_values.tolist(), non_missing)
+                bridge_column_cache[cache_key] = cached
+                return cached
             if left.parent_table == right.parent_table:
                 continue
             if left.value_overlap < MIN_BRIDGE_CONTAINMENT or right.value_overlap < MIN_BRIDGE_CONTAINMENT:
@@ -471,38 +492,54 @@ def infer_many_to_many_relationships(
             if left.child_column not in frame.columns or right.child_column not in frame.columns:
                 continue
 
-            left_raw_values = frame[left.child_column].astype("string")
-            right_raw_values = frame[right.child_column].astype("string")
-            complete_mask = _non_missing_mask(left_raw_values) & _non_missing_mask(right_raw_values)
-            left_values = _normalize_series_values(
-                left_raw_values, str(left.evidence.get("normalization_method", "exact_string"))
+            left_values, left_present = get_bridge_column_values(
+                left.child_column,
+                str(left.evidence.get("normalization_method", "exact_string")),
             )
-            right_values = _normalize_series_values(
-                right_raw_values, str(right.evidence.get("normalization_method", "exact_string"))
+            right_values, right_present = get_bridge_column_values(
+                right.child_column,
+                str(right.evidence.get("normalization_method", "exact_string")),
             )
-            pair_count = int(complete_mask.sum())
+
+            pair_count = 0
+            duplicate_pair_count = 0
+            distinct_pairs: set[tuple[str, str]] = set()
+            left_counts: Counter[str] = Counter()
+            right_counts: Counter[str] = Counter()
+            left_to_right: dict[str, set[str]] = {}
+            right_to_left: dict[str, set[str]] = {}
+            for left_value, right_value, left_is_present, right_is_present in zip(
+                left_values, right_values, left_present, right_present
+            ):
+                if not left_is_present or not right_is_present:
+                    continue
+                left_key = str(left_value)
+                right_key = str(right_value)
+                pair_count += 1
+                pair = (left_key, right_key)
+                if pair in distinct_pairs:
+                    duplicate_pair_count += 1
+                else:
+                    distinct_pairs.add(pair)
+                left_counts[left_key] += 1
+                right_counts[right_key] += 1
+                left_to_right.setdefault(left_key, set()).add(right_key)
+                right_to_left.setdefault(right_key, set()).add(left_key)
+
             pair_coverage = pair_count / len(frame)
             if pair_count < MIN_BRIDGE_PAIR_ROWS or pair_coverage < MIN_BRIDGE_PAIR_COVERAGE:
                 continue
-
-            pairs = pd.DataFrame({
-                "left": left_values.loc[complete_mask],
-                "right": right_values.loc[complete_mask],
-            })
-            distinct_pair_count = int(len(pairs.drop_duplicates()))
-            if distinct_pair_count != pair_count:
+            distinct_pair_count = len(distinct_pairs)
+            if duplicate_pair_count or distinct_pair_count != pair_count:
                 continue
-
-            left_counts = pairs["left"].value_counts()
-            right_counts = pairs["right"].value_counts()
-            left_to_right_counts = pairs.groupby("left")["right"].nunique()
-            right_to_left_counts = pairs.groupby("right")["left"].nunique()
             if len(left_counts) < 2 or len(right_counts) < 2:
                 continue
             # Repeated rows alone do not prove M:N. Both sides must map to
             # multiple distinct values on the opposite side; this prevents
             # a normal product -> variants 1:N link from being mislabeled.
-            if int(left_to_right_counts.max()) <= 1 or int(right_to_left_counts.max()) <= 1:
+            max_distinct_right_per_left = max(len(values) for values in left_to_right.values())
+            max_distinct_left_per_right = max(len(values) for values in right_to_left.values())
+            if max_distinct_right_per_left <= 1 or max_distinct_left_per_right <= 1:
                 continue
 
             ordered_parents = sorted([
@@ -538,10 +575,10 @@ def infer_many_to_many_relationships(
                 "composite_key_null_pair_count": len(frame) - pair_count,
                 "left_parent_value_count": int(len(left_counts)),
                 "right_parent_value_count": int(len(right_counts)),
-                "max_rows_per_left_parent": int(left_counts.max()),
-                "max_rows_per_right_parent": int(right_counts.max()),
-                "max_distinct_right_per_left": int(left_to_right_counts.max()),
-                "max_distinct_left_per_right": int(right_to_left_counts.max()),
+                "max_rows_per_left_parent": int(max(left_counts.values())),
+                "max_rows_per_right_parent": int(max(right_counts.values())),
+                "max_distinct_right_per_left": int(max_distinct_right_per_left),
+                "max_distinct_left_per_right": int(max_distinct_left_per_right),
                 "evidence_semantics": (
                     "Derived from two independently inferred one-to-many edges, "
                     "complete bridge keys, repeated references on both sides, "
