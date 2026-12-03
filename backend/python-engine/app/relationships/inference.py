@@ -396,6 +396,15 @@ def _non_missing_mask(series: pd.Series) -> pd.Series:
     return values.notna() & ~normalized.isin(_MISSING_TOKENS_CASEFOLD)
 
 
+def _normalize_series_values(series: pd.Series, method: str) -> pd.Series:
+    values = series.astype("string")
+    if method in {"trim_whitespace", "trim_whitespace_casefold"}:
+        values = values.str.strip()
+    if method == "trim_whitespace_casefold":
+        values = values.str.casefold()
+    return values
+
+
 def infer_many_to_many_relationships(
     tables: dict[str, pd.DataFrame],
     relationships: list[RelationshipCandidate],
@@ -432,9 +441,15 @@ def infer_many_to_many_relationships(
             if left.child_column not in frame.columns or right.child_column not in frame.columns:
                 continue
 
-            left_values = frame[left.child_column].astype("string")
-            right_values = frame[right.child_column].astype("string")
-            complete_mask = _non_missing_mask(left_values) & _non_missing_mask(right_values)
+            left_raw_values = frame[left.child_column].astype("string")
+            right_raw_values = frame[right.child_column].astype("string")
+            complete_mask = _non_missing_mask(left_raw_values) & _non_missing_mask(right_raw_values)
+            left_values = _normalize_series_values(
+                left_raw_values, str(left.evidence.get("normalization_method", "exact_string"))
+            )
+            right_values = _normalize_series_values(
+                right_raw_values, str(right.evidence.get("normalization_method", "exact_string"))
+            )
             pair_count = int(complete_mask.sum())
             pair_coverage = pair_count / len(frame)
             if pair_count < MIN_BRIDGE_PAIR_ROWS or pair_coverage < MIN_BRIDGE_PAIR_COVERAGE:
@@ -478,6 +493,8 @@ def infer_many_to_many_relationships(
                 "bridge_table": bridge_table,
                 "left_bridge_column": left.child_column,
                 "right_bridge_column": right.child_column,
+                "left_bridge_normalization": left.evidence.get("normalization_method", "exact_string"),
+                "right_bridge_normalization": right.evidence.get("normalization_method", "exact_string"),
                 "bridge_row_count": int(len(frame)),
                 "complete_pair_rows": pair_count,
                 "distinct_pair_count": distinct_pair_count,
