@@ -82,6 +82,7 @@ Open http://localhost:5173. Vite proxies frontend API requests from `/api` to th
 ## Main application capabilities
 
 - Multi-file CSV upload, validation and profiling.
+- Optional image ZIP analysis for exact duplicates, visually similar images, corrupted files, low resolution and blur heuristics. Users can select exact duplicate copies and download a cleaned ZIP without modifying the original archive.
 - Column statistics, data quality issues and quality scoring.
 - Dataset version history and structural schema-drift comparison.
 - Cross-table relationship inference with confidence, overlap and orphan evidence.
@@ -94,6 +95,8 @@ Open http://localhost:5173. Vite proxies frontend API requests from `/api` to th
 
 - API readiness: `GET /health/ready`
 - CSV upload and profiling: `POST /uploads/validate` (multipart field `files`, with the signed-in user's workspace `projectId`)
+- Image ZIP analysis: `POST /images/analyze` (multipart field `archive`; returns image metadata, SHA-256 duplicate groups, pHash similarity pairs and quality findings)
+- Cleaned image ZIP: `POST /images/clean` (multipart fields `archive` and JSON `removePaths`; accepts only selected exact duplicate copies and returns a new ZIP)
 - Project metadata: `GET /projects/:projectId` and `GET /projects/:projectId/versions`
 - Version data: tables, issues, relationships and quality score endpoints under `/projects/:projectId/versions/:versionId`
 - Knowledge document indexing: `POST /projects/:projectId/knowledge`
