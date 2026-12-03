@@ -368,7 +368,7 @@ def _source_column_data(
     sampled_profile: ColumnProfile,
     source_series: pd.Series,
     source_counts: Counter[str] | None = None,
-) -> tuple[Counter[str], ColumnProfile]:
+) -> tuple[Counter[str], ColumnProfile, bool, bool]:
     """Build exact frequencies and null statistics in one source-column scan.
 
     Reusing the normalized Series and masks avoids separately materializing
@@ -857,6 +857,9 @@ def infer_relationships(
     for parent_table, parent_column, parent_profile in parent_candidates:
         parent_pair_started = perf_counter()
         pairs_before = evaluated_pairs
+        parent_trim_whitespace, parent_case_variation = normalization_flags_for(
+            parent_table, parent_column
+        )
         for child_table, child_columns in profiles_by_table.items():
             if child_table == parent_table:
                 continue
@@ -872,6 +875,9 @@ def infer_relationships(
                     # this engine is intended to measure.
                     if _missing_percentage(source_child_profile) > MAX_CHILD_NULL_PCT:
                         continue
+                    child_trim_whitespace, child_case_variation = normalization_flags_for(
+                        child_table, child_column
+                    )
 
                     evaluated_pairs += 1
                     candidate = _evaluate_pair(
@@ -882,12 +888,10 @@ def infer_relationships(
                         normalized_parent_cache,
                         normalized_child_cache,
                         allow_trim_normalization=(
-                            normalization_flags_for(parent_table, parent_column)[0]
-                            or normalization_flags_for(child_table, child_column)[0]
+                            parent_trim_whitespace or child_trim_whitespace
                         ),
                         allow_casefold_normalization=(
-                            normalization_flags_for(parent_table, parent_column)[1]
-                            or normalization_flags_for(child_table, child_column)[1]
+                            parent_case_variation or child_case_variation
                         ),
                     )
                 except Exception:
