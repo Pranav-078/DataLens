@@ -60,7 +60,7 @@ From the repository root:
 docker compose up --build
 ```
 
-The services are:
+Compose starts PostgreSQL, applies checked-in Prisma migrations through a one-shot `migrate` service, and then starts the API and profiler. The services are:
 - Node API: http://localhost:8000
 - Python profiler: http://localhost:8001
 - PostgreSQL: the host port configured in `docker-compose.yml`
