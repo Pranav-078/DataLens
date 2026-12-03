@@ -150,8 +150,11 @@ The commands above document the expected Windows workflow; they have not been ex
 - Optional image ZIP analysis for exact duplicates, visually similar images, corrupted files, low resolution and blur heuristics. Users can select exact duplicate copies and download a cleaned ZIP without modifying the original archive.
 - Column statistics, data quality issues and quality scoring.
 - Dataset version history and structural schema-drift comparison.
-- Cross-table relationship inference with confidence, overlap and orphan evidence.
-- Relationship Graph View, Table View and an evidence inspector.
+- Cross-table relationship inference with exact matching first, collision-safe whitespace/case normalization when needed, leading-zero preservation, parent-key uniqueness checks, confidence margins and explicit uncertainty reasons.
+- Per-relationship evidence separating distinct orphan values, orphan rows, non-null child rows, null/empty/whitespace counts, matched rows and referential-integrity ratios.
+- Many-to-many detection through verified bridge tables, including composite bridge-key candidate evidence and bidirectional cardinality checks.
+- Relationship Graph View, Table View, server-side issue search/severity filters, paginated issue review and an evidence inspector.
+- Human confirm/reject actions persisted per dataset version; recomputation preserves review decisions. Weak/ambiguous inferred links are excluded from referential-integrity scoring until explicitly confirmed.
 - Account registration and sign-in with hashed passwords and signed HttpOnly session cookies when authentication is enabled.
 - A private default workspace for each newly registered account.
 - Project-scoped document indexing and AI chat using hybrid vector and keyword retrieval, optional reranking, read-only dataset tools and source citations.
@@ -163,7 +166,7 @@ The commands above document the expected Windows workflow; they have not been ex
 - Image ZIP analysis: `POST /images/analyze` (multipart field `archive`; returns image metadata, SHA-256 duplicate groups, pHash similarity pairs and quality findings)
 - Cleaned image ZIP: `POST /images/clean` (multipart fields `archive` and JSON `removePaths`; accepts only selected exact duplicate copies and returns a new ZIP)
 - Project metadata: `GET /projects/:projectId` and `GET /projects/:projectId/versions`
-- Version data: tables, issues, relationships and quality score endpoints under `/projects/:projectId/versions/:versionId`
+- Version data: tables, issues, relationships and quality score endpoints under `/projects/:projectId/versions/:versionId`. The issues endpoint supports server-side `severity` and `search` query filters and returns global severity counts and pagination metadata.
 - Knowledge document indexing: `POST /projects/:projectId/knowledge`
 - AI chat: `POST /projects/:projectId/ai/chat` or `POST /projects/:projectId/ai/chat/stream`
 - Node orchestrates persistence and calls the Python profiler at `POST /internal/profile/tables`. Python performs profiling and relationship inference; Node persists the returned results in PostgreSQL.
@@ -175,6 +178,11 @@ The commands above document the expected Windows workflow; they have not been ex
 - The frontend stores the active project and dataset-version selection in browser local storage. These IDs are not authorization credentials; the API must enforce authentication and project ownership on every protected request.
 - Email verification, password reset/recovery, multi-factor authentication, organization roles, invitations and audit-log screens are not implemented.
 - The current IP-based authentication limiter is held in API process memory and resets when the API restarts. A shared rate-limit store is needed for multi-instance deployments.
+- Relationship inference currently requires at least 20 distinct parent-key values and retains a 50% distinct-value containment floor. Small lookup tables can be missed and coincidental overlap remains possible; confidence is a heuristic, not a calibrated probability.
+- Composite key candidates are currently reported for verified many-to-many bridge pairs. General composite foreign-key inference between arbitrary parent/child tables is not implemented.
+- Relationship accuracy CI uses checked-in synthetic clean, dirty and schema-drift fixtures. These metrics are regression evidence, not a claim of production accuracy. A representative Olist dataset has not been benchmarked in this repository session.
+- The CI benchmark compares the feature branch with `main` on the same synthetic fixture. Python-traced memory is not process RSS and may omit native Pandas/NumPy buffers.
+- Knowledge indexing is capped at 250 chunks per document by default to bound synchronous provider work; split larger documents before indexing.
 - Production deployment requires HTTPS, secure cookie settings, monitoring, a shared rate limiter where applicable, and a security review. Do not expose the local preview mode with `AUTH_ENABLED=false` to the public internet.
 - RAG citations and similarity scores are evidence aids, not guarantees of correctness. Verify important conclusions against the source documents and dataset.
 
