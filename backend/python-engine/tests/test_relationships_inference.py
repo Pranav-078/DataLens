@@ -917,3 +917,47 @@ class TestSmallLookupRelationships:
             item for item in infer_relationships(tables, result.tables)
             if item.parent_table == "statuses" and item.child_table == "orders"
         ]
+
+class TestDateAndUuidRelationshipKeys:
+    def test_date_dimension_keys_are_supported_with_exact_matching(self):
+        dates = pd.date_range("2024-01-01", periods=30).strftime("%Y-%m-%d").tolist()
+        calendar = pd.DataFrame({"date": dates})
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(60)],
+            "date": [dates[i % len(dates)] for i in range(60)],
+        })
+        tables = {"calendar": calendar, "orders": orders}
+        result = profile(tables)
+
+        matches = [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "calendar" and item.child_table == "orders"
+            and item.parent_column == "date" and item.child_column == "date"
+        ]
+
+        assert len(matches) == 1
+        assert matches[0].value_overlap == 1.0
+        assert matches[0].evidence["type_exactness"] == 1.0
+        assert matches[0].evidence["normalization_method"] == "exact_string"
+
+    def test_uuid_string_identifiers_are_supported_without_numeric_coercion(self):
+        import uuid
+
+        user_ids = [str(uuid.UUID(int=index + 1)) for index in range(30)]
+        users = pd.DataFrame({"user_id": user_ids})
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(60)],
+            "user_id": [user_ids[i % len(user_ids)] for i in range(60)],
+        })
+        tables = {"users": users, "orders": orders}
+        result = profile(tables)
+
+        matches = [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "users" and item.child_table == "orders"
+            and item.parent_column == "user_id" and item.child_column == "user_id"
+        ]
+
+        assert len(matches) == 1
+        assert matches[0].value_overlap == 1.0
+        assert matches[0].evidence["normalization_method"] == "exact_string"
