@@ -530,3 +530,17 @@ class TestErrorObservability:
         assert "relationship parent candidate skipped" in caplog.text
         assert "relationship candidate pair skipped" in caplog.text
         assert "synthetic column scan failure" in caplog.text
+
+
+    def test_identifier_values_with_leading_zeros_are_not_normalized_away(self):
+        # Stringified membership must preserve identifier semantics:
+        # "00123" and "123" are distinct values unless a future, explicit
+        # normalization policy says otherwise.
+        parent = pd.Series(["00123", "00456"])
+        child = pd.Series(["123", "00456"])
+        result = _compute_containment(parent, child)
+
+        assert result.containment == pytest.approx(0.5)
+        assert result.matched_distinct_count == 1
+        assert result.orphan_distinct_count == 1
+        assert result.orphan_examples == ["123"]
