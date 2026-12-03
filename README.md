@@ -203,7 +203,7 @@ npm test
 npm run build
 ```
 
-See [docs/architecture.md](docs/architecture.md), [docs/authentication.md](docs/authentication.md) and [backend/node-api/src/modules/ai/README.md](backend/node-api/src/modules/ai/README.md) for architecture, account security and RAG implementation details.
+See [docs/architecture.md](docs/architecture.md), [docs/authentication.md](docs/authentication.md), [docs/relationship-accuracy.md](docs/relationship-accuracy.md) and [backend/node-api/src/modules/ai/README.md](backend/node-api/src/modules/ai/README.md) for architecture, account security, relationship evaluation and RAG implementation details.
 
 
 ### Benchmark relationship inference
