@@ -121,6 +121,12 @@ def main() -> int:
         default=ROOT / "fixtures" / "ground_truth" / "ground_truth.json",
         help="Ground-truth JSON manifest",
     )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional path to write the complete JSON metrics report",
+    )
     args = parser.parse_args()
 
     tables = load_tables(args.dataset_dir)
@@ -152,7 +158,11 @@ def main() -> int:
             "Checked-in fixtures are synthetic and do not establish production accuracy."
         ),
     })
-    print(json.dumps(report, indent=2))
+    rendered_report = json.dumps(report, indent=2)
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered_report + "\\n", encoding="utf-8")
+    print(rendered_report)
     return 0
 
 
