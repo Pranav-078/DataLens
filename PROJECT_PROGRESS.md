@@ -7,7 +7,7 @@
 
 ## Current phase
 
-**Phase 1 — Repository audit and baseline documentation**
+**Phase 1 — Repository audit and relationship-inference observability hardening**
 
 ## Verified completed in this session
 
@@ -21,21 +21,29 @@
 - [x] Reviewed relationship page and dashboard source.
 - [x] Checked latest main CI run `47188273196`; all five configured jobs concluded success.
 - [x] Created branch `audit/phase1-project-baseline` from `main`.
+- [x] Added `PROJECT_AUDIT.md` with source-based findings and explicit open verification items.
+- [x] Added `PROJECT_PROGRESS.md` as a persistent checkpoint.
+- [x] Replaced silent broad exception suppression in relationship parent/pair evaluation with contextual exception logs while preserving per-candidate isolation.
+- [x] Added an error-observability regression test that verifies a broken column is logged and a valid relationship is still returned.
 
 ## Files changed
 
 - `PROJECT_AUDIT.md` — initial evidence-based audit.
 - `PROJECT_PROGRESS.md` — this checkpoint.
+- `backend/python-engine/app/relationships/inference.py` — logs isolated parent-candidate and candidate-pair exceptions; records error counters in completion logs.
+- `backend/python-engine/tests/test_relationships_inference.py` — regression coverage for error visibility and candidate isolation.
 
 ## Commits and pull requests
 
 - Branch created: `audit/phase1-project-baseline`.
-- No implementation commit or pull request has been created yet.
+- Audit/progress documentation commits: `ac8421b3d891fb7548b9f05333994b568de1710d`, `14dedccd07dab23f0dfde2927c83f06874dacfb7`.
+- Relationship observability implementation/test commits: `217faa1b1aaaf490d7a714bec29a2ae4ea6e8f77`, `fa714fefe06f510d482fd8641e798e805e1a997b`.
+- Pull request not yet opened; CI validation is pending.
 - No changes have been made to `main`.
 
 ## Test results
 
-No local test suite was run in this session. The latest GitHub Actions main run is recorded above; its configured jobs passed. Exact per-suite test counts and skipped counts have not yet been captured.
+The new regression test has been added but has not yet run. A pull request CI run is required for verified branch test results. The latest GitHub Actions main run `47188273196` passed all five configured jobs; this is baseline evidence, not validation of the branch changes.
 
 ## Benchmark results
 
@@ -43,7 +51,7 @@ No new benchmark was executed in this session. Existing benchmark tooling is pre
 
 ## Known issues / blockers
 
-- Broad exception handlers in relationship candidate evaluation suppress diagnostic details; improve observability without allowing a single bad candidate to abort the whole inference pass.
+- Relationship inference now logs isolated exceptions with table/column context and records skip counters. Confirm the new regression test passes in CI.
 - Relationship confidence remains a documented heuristic, not a calibrated probability.
 - Existing labeled fixtures are synthetic and limited in scope.
 - Small parent tables (<20 distinct values), coincidental overlap, and mixed integer/string identifier semantics need more labeled coverage.
@@ -53,13 +61,13 @@ No new benchmark was executed in this session. Existing benchmark tooling is pre
 
 ## Exact next tasks
 
-1. Commit the audit and progress documents on this branch.
-2. Add regression tests for observable candidate-evaluation errors and mixed-type/leading-zero relationship semantics.
-3. Implement structured logging/counters for skipped candidate errors; preserve isolation and deterministic outputs.
+1. Open a pull request from `audit/phase1-project-baseline` to `main` and review the exact diff.
+2. Run CI; fix any failures and capture actual Python test totals/skips.
+3. Add regression tests for leading-zero preservation and mixed inferred types.
 4. Expand labeled relationship fixtures for small keys, coincidental overlaps, nulls, duplicates and mixed types.
-5. Run the Python test suite and fixture evaluation; report actual precision/recall/F1 and false-positive/false-negative counts.
+5. Run labeled evaluation and report precision/recall/F1 and false-positive/false-negative counts.
 6. Continue route-by-route backend, frontend, Windows setup and security audits.
-7. Commit verified changes in small commits and open a PR only after reviewing the diff and available CI evidence.
+7. Commit verified changes in small commits; do not merge until checks and review are satisfactory.
 
 ## Safety rules
 
