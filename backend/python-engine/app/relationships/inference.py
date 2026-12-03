@@ -937,7 +937,7 @@ def infer_relationships(
         "relationship inference complete parents=%d candidate_pairs=%d cached_columns=%d relationships=%d parent_candidate_errors=%d candidate_pair_errors=%d elapsed_ms=%.1f",
         len(parent_candidates),
         evaluated_pairs,
-        len(value_counts_cache),
+        len(source_data_cache),
         len(results),
         parent_candidate_errors,
         candidate_pair_errors,
