@@ -51,6 +51,14 @@ async function loadProfileTablesPointedAt(url: string, timeoutMs = 500) {
   return mod.profileTables;
 }
 
+async function loadInferRelationshipsPointedAt(url: string, timeoutMs = 500) {
+  process.env.PROFILER_BASE_URL = url;
+  process.env.PROFILER_TIMEOUT_MS = String(timeoutMs);
+  vi.resetModules();
+  const mod = await import("../src/modules/uploads/profilerClient.js");
+  return mod.inferRelationshipsFromTables;
+}
+
 describe("profilerClient — success", () => {
   it("returns the parsed body on a valid 200 response", async () => {
     nextHandler = (_req, res) => {
@@ -255,5 +263,39 @@ describe("profilerClient — table profile numeric contract", () => {
 
   it("rejects response table counts that disagree with the returned tables", async () => {
     await expectRejectedProfile(validTable, 2);
+  });
+});
+
+describe("profilerClient — relationship-only response contract", () => {
+  it.each([-1, 1.5])("rejects an invalid tableCount (%s)", async (tableCount) => {
+    nextHandler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        status: "relationships_inferred",
+        tableCount,
+        relationships: [],
+      }));
+    };
+    const inferRelationships = await loadInferRelationshipsPointedAt(baseUrl);
+    await expect(inferRelationships([])).rejects.toMatchObject({
+      code: ErrorCode.PROFILER_BAD_RESPONSE,
+    });
+  });
+
+  it("accepts a valid empty relationship response", async () => {
+    nextHandler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        status: "relationships_inferred",
+        tableCount: 0,
+        relationships: [],
+      }));
+    };
+    const inferRelationships = await loadInferRelationshipsPointedAt(baseUrl);
+    await expect(inferRelationships([])).resolves.toMatchObject({
+      status: "relationships_inferred",
+      tableCount: 0,
+      relationships: [],
+    });
   });
 });
