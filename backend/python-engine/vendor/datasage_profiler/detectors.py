@@ -591,9 +591,14 @@ class StringQualityDetector:
             ).fillna(False)
 
             edge_mask = leading_trailing_mask | encoding_mask
-            for row, value in series[edge_mask].items():
+            edge_rows = series[edge_mask]
+            leading_flags = leading_trailing_mask[edge_mask].tolist()
+            encoding_flags = encoding_mask[edge_mask].tolist()
+            for (row, value), has_whitespace, has_encoding in zip(
+                edge_rows.items(), leading_flags, encoding_flags
+            ):
                 row_index = int(row)
-                if bool(leading_trailing_mask.loc[row]):
+                if has_whitespace:
                     findings.append(
                         _issue(
                             issue_type="leading_trailing_whitespace",
@@ -607,7 +612,7 @@ class StringQualityDetector:
                             confidence=1.0,
                         )
                     )
-                if bool(encoding_mask.loc[row]):
+                if has_encoding:
                     findings.append(
                         _issue(
                             issue_type="encoding_edge_case",
@@ -671,9 +676,9 @@ class StringQualityDetector:
             # distinct originals collapse to the same normalized key.
             if normalized_unique_count < original_unique_count:
                 pairs = pd.DataFrame({
-                    "normalized": normalized,
-                    "original": non_missing_values,
-                    "row": series.index[non_missing_mask],
+                    "normalized": normalized.to_numpy(),
+                    "original": non_missing_values.to_numpy(),
+                    "row": series.index[non_missing_mask].to_numpy(),
                 })
                 unique_pairs = pairs[["normalized", "original"]].drop_duplicates()
                 variant_counts = unique_pairs.groupby(
