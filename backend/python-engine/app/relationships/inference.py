@@ -1149,6 +1149,35 @@ def _infer_composite_relationships(
                 candidate.evidence["uncertainty_reasons"] = reasons
             results.append(candidate)
 
+    # If both directions independently satisfy the same composite-key
+    # checks, the data alone cannot establish parent/child direction. Keep
+    # both candidates visible but mark them ambiguous for human review.
+    by_mapping = {
+        (
+            candidate.parent_table,
+            candidate.parent_columns,
+            candidate.child_table,
+            candidate.child_columns,
+        ): candidate
+        for candidate in results
+    }
+    reciprocal_reason = "reciprocal_composite_relationship_candidates"
+    for candidate in results:
+        reverse_key = (
+            candidate.child_table,
+            candidate.child_columns,
+            candidate.parent_table,
+            candidate.parent_columns,
+        )
+        if reverse_key not in by_mapping:
+            continue
+        candidate.evidence["reciprocal_candidate"] = True
+        candidate.evidence["verification_level"] = "ambiguous_inferred"
+        reasons = list(candidate.evidence.get("uncertainty_reasons", []))
+        if reciprocal_reason not in reasons:
+            reasons.append(reciprocal_reason)
+        candidate.evidence["uncertainty_reasons"] = reasons
+
     return sorted(
         results,
         key=lambda candidate: (
