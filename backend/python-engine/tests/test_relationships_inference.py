@@ -491,3 +491,29 @@ class TestFullSourceParentValidation:
             if item.child_table == "orders" and item.child_column == "customer_id"
         ]
         assert rel.evidence["relationship_shape"] == "one_to_one"
+
+
+class TestSmallReferenceDimensions:
+    def test_two_value_lookup_key_is_detected_with_strong_semantic_match(self):
+        regions = pd.DataFrame({"region_code": ["N", "S"]})
+        orders = pd.DataFrame({"order_id": [f"O{i:03d}" for i in range(40)], "region_code": ["N", "S"] * 20})
+        tables = {"regions": regions, "orders": orders}
+        result = profile(tables)
+        matches = [rel for rel in infer_relationships(tables, result.tables) if rel.parent_table == "regions" and rel.parent_column == "region_code" and rel.child_table == "orders" and rel.child_column == "region_code"]
+        assert len(matches) == 1
+        assert matches[0].value_overlap == 1.0
+        assert matches[0].evidence["parent_candidate_class"] == "small_dimension_key"
+
+    def test_low_cardinality_coincidental_overlap_is_not_inferred(self):
+        regions = pd.DataFrame({"region_code": ["N", "S"]})
+        events = pd.DataFrame({"event_code": ["N", "S"] * 20})
+        tables = {"regions": regions, "events": events}
+        result = profile(tables)
+        assert not any(rel.parent_table == "regions" and rel.child_table == "events" for rel in infer_relationships(tables, result.tables))
+
+    def test_duplicate_low_cardinality_parent_is_not_a_key(self):
+        regions = pd.DataFrame({"region_code": ["N", "S", "N"]})
+        orders = pd.DataFrame({"region_code": ["N", "S"] * 20})
+        tables = {"regions": regions, "orders": orders}
+        result = profile(tables)
+        assert not any(rel.parent_table == "regions" and rel.child_table == "orders" for rel in infer_relationships(tables, result.tables))
