@@ -84,13 +84,13 @@ fi
 tar -tzf "$BACKUP_DIR/storage.tar.gz" >/dev/null
 "${compose[@]}" exec -T db sh -ec 'pg_restore --list >/dev/null' < "$BACKUP_DIR/database.dump"
 
-echo "Stopping frontend and API before destructive restore..."
-"${compose[@]}" stop frontend
-"${compose[@]}" stop api
+echo "Stopping running frontend and API services before destructive restore..."
+if (( frontend_was_running == 1 )); then "${compose[@]}" stop frontend; fi
+if (( api_was_running == 1 )); then "${compose[@]}" stop api; fi
 
 echo "Restoring PostgreSQL database from $BACKUP_DIR/database.dump..."
 "${compose[@]}" exec -T db sh -ec \
-  'pg_restore --exit-on-error --single-transaction --clean --if-exists --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  'pg_restore --exit-on-error --single-transaction --clean --if-exists --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
   < "$BACKUP_DIR/database.dump"
 
 echo "Replacing uploaded-file storage contents from $BACKUP_DIR/storage.tar.gz..."
@@ -99,6 +99,9 @@ docker run --rm \
   --mount "type=bind,src=$BACKUP_DIR,dst=/backup,readonly" \
   alpine:3.21 \
   sh -ec 'find /target -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; tar -xzf /backup/storage.tar.gz -C /target'
+
+echo "Reapplying least-privilege application database grants..."
+"${compose[@]}" run --rm db-privileges
 
 if (( api_was_running == 1 )); then
   "${compose[@]}" start api
