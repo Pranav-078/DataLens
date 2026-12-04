@@ -1112,6 +1112,7 @@ class TestCompositeForeignKeyInference:
             item.evidence["verification_level"] == "ambiguous_inferred"
             and item.evidence["ambiguous_parent_mapping"] is True
             and len(item.evidence["competing_parent_mappings"]) == 2
+            and len(item.evidence["other_candidate_parents"]) == 1
             and "multiple_parent_composite_mappings_match_same_child_columns"
             in item.evidence["uncertainty_reasons"]
             for item in candidates
