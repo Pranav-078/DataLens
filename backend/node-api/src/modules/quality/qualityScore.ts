@@ -117,8 +117,11 @@ function computeIssueDimension(
       !Number.isFinite(issue.affectedPercentage) ||
       issue.affectedPercentage < 0 ||
       issue.affectedPercentage > 100 ||
+      !Number.isFinite(issue.affectedRows) ||
+      issue.affectedRows < 0 ||
       !Number.isFinite(issue.totalRows) ||
-      issue.totalRows < 0
+      issue.totalRows < 0 ||
+      issue.affectedRows > issue.totalRows
     ) {
       throw new RangeError(
         `Invalid quality issue scoring inputs for ${issue.tableName}.${issue.columnName ?? "*"} (${issue.issueType})`
