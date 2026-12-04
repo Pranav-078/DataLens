@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   findProject: vi.fn(),
+  findDatasetVersion: vi.fn(),
+  countRelationships: vi.fn(),
+  findRelationships: vi.fn(),
+  findColumns: vi.fn(),
   extractPdfText: vi.fn(),
   config: {
     GEMINI_API_KEY: "test-key",
@@ -12,6 +16,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../src/db/prisma.js", () => ({
   prisma: {
     project: { findUnique: mocks.findProject },
+    datasetVersion: { findFirst: mocks.findDatasetVersion },
+    inferredRelationship: {
+      count: mocks.countRelationships,
+      findMany: mocks.findRelationships,
+    },
+    datasetColumn: { findMany: mocks.findColumns },
     document: { create: vi.fn() },
     documentChunk: { deleteMany: vi.fn() },
     $transaction: vi.fn(),
@@ -25,9 +35,10 @@ vi.mock("../src/modules/ai/gemini.js", () => ({
   generateTextStream: vi.fn(),
 }));
 
-import { uploadKnowledgeDocument } from "../src/modules/ai/ai.controller.js";
+import { runAgentTool, uploadKnowledgeDocument } from "../src/modules/ai/ai.controller.js";
 
 const PROJECT_ID = "00000000-0000-4000-8000-000000000001";
+const VERSION_ID = "00000000-0000-4000-8000-000000000002";
 
 function makeRequest(filename: string, buffer: Buffer) {
   return {
@@ -56,6 +67,10 @@ describe("knowledge document extraction errors", () => {
     vi.clearAllMocks();
     mocks.config.GEMINI_API_KEY = "test-key";
     mocks.findProject.mockResolvedValue({ id: PROJECT_ID });
+    mocks.findDatasetVersion.mockResolvedValue({ id: VERSION_ID });
+    mocks.countRelationships.mockResolvedValue(1);
+    mocks.findRelationships.mockResolvedValue([]);
+    mocks.findColumns.mockResolvedValue([]);
   });
 
   it("reports PDF provider failures as upstream errors, not invalid UTF-8 uploads", async () => {
@@ -101,3 +116,60 @@ describe("knowledge document extraction errors", () => {
     expect(mocks.extractPdfText).not.toHaveBeenCalled();
   });
 });
+
+describe("AI dataset relationship tool", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.findDatasetVersion.mockResolvedValue({ id: VERSION_ID });
+    mocks.countRelationships.mockResolvedValue(1);
+    mocks.findRelationships.mockResolvedValue([{
+      parentColumnId: "parent-region",
+      childColumnId: "child-region",
+      parentColumnIds: ["parent-region", "parent-period"],
+      childColumnIds: ["child-region", "child-period"],
+      confidence: 0.97,
+      confidenceBand: "high",
+      status: "inferred",
+      orphanCount: 1,
+      orphanPercentage: 3.2,
+      evidence: { relationship_type: "composite_foreign_key" },
+      parentTable: { tableName: "region_periods" },
+      parentColumn: { columnName: "region_code" },
+      childTable: { tableName: "sales" },
+      childColumn: { columnName: "region_code" },
+    }]);
+    mocks.findColumns.mockResolvedValue([
+      { id: "parent-region", columnName: "region_code" },
+      { id: "parent-period", columnName: "period_code" },
+      { id: "child-region", columnName: "region_code" },
+      { id: "child-period", columnName: "period_code" },
+    ]);
+  });
+
+  it("returns every ordered composite component and its inference evidence", async () => {
+    const result = await runAgentTool("relationships", PROJECT_ID, VERSION_ID);
+
+    expect(mocks.findDatasetVersion).toHaveBeenCalledWith({
+      where: { id: VERSION_ID, projectId: PROJECT_ID },
+      select: { id: true },
+    });
+    expect(mocks.findRelationships).toHaveBeenCalledWith(expect.objectContaining({
+      where: { versionId: VERSION_ID },
+    }));
+    expect(result).toMatchObject({
+      tool: "relationships",
+      totalCount: 1,
+      returnedCount: 1,
+      relationships: [{
+        parentTable: "region_periods",
+        parentColumns: ["region_code", "period_code"],
+        childTable: "sales",
+        childColumns: ["region_code", "period_code"],
+        confidence: 0.97,
+        status: "inferred",
+        evidence: { relationship_type: "composite_foreign_key" },
+      }],
+    });
+  });
+});
+
