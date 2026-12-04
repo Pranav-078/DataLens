@@ -153,6 +153,7 @@ The commands above document the expected Windows workflow; they have not been ex
 - Dataset version history and structural schema-drift comparison.
 - Full-source primary-key and reference-key candidate diagnostics with duplicate, missing, uniqueness, sample-size and rejection evidence; nullable unique keys are not mislabeled as strict primary keys.
 - Cross-table relationship inference with exact matching first, collision-safe whitespace/case normalization when needed, leading-zero preservation, parent-key uniqueness checks, confidence margins and explicit uncertainty reasons.
+- Ordered 2–3 column composite foreign-key inference with full-parent tuple uniqueness, exact tuple containment, partial-null handling, leading-zero preservation and explicit competing-parent ambiguity evidence. Inference remains advisory and never creates database constraints.
 - Per-relationship evidence separating distinct orphan values, orphan rows, non-null child rows, null/empty/whitespace counts, matched rows and referential-integrity ratios.
 - Many-to-many detection through verified bridge tables, including composite bridge-key candidate evidence and bidirectional cardinality checks.
 - Relationship Graph View, Table View, server-side issue search/severity filters, paginated issue review and an evidence inspector.
