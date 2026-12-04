@@ -253,6 +253,8 @@ jobs:
         run: docker compose --env-file .env.production.example -f docker-compose.production.yml config --quiet
       - name: Check production backup script syntax
         run: bash -n scripts/backup-production.sh
+      - name: Check production restore script syntax
+        run: bash -n scripts/restore-production.sh
       - name: Build production API, migration, profiler and frontend images
         run: docker compose --env-file .env.production.example -f docker-compose.production.yml build api migrate profiler frontend
       - name: Smoke-test production stack, database privileges and browser origin checks
@@ -392,13 +394,7 @@ jobs:
           done
           test "$recovery_db_ready" = "1"
 
-          HTTP_PORT=18080 "${recovery_compose[@]}" exec -T db sh -ec 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-acl --exit-on-error' < "$backup_dir/database.dump"
-          docker run --rm \
-            --mount type=volume,src=datalens-recovery-ci_storage_data,dst=/target \
-            --mount "type=bind,src=$backup_dir,dst=/backup,readonly" \
-            alpine:3.21 sh -ec 'tar -xzf /backup/storage.tar.gz -C /target'
-
-          HTTP_PORT=18080 "${recovery_compose[@]}" run --rm db-privileges
+          COMPOSE_PROJECT_NAME=datalens-recovery-ci HTTP_PORT=18080 STORAGE_VOLUME=datalens-recovery-ci_storage_data RESTORE_CONFIRMATION=YES BACKUP_DIR="$backup_dir" ENV_FILE=.env.production.example bash ./scripts/restore-production.sh
           HTTP_PORT=18080 "${recovery_compose[@]}" up -d
           recovery_ready=0
           for attempt in $(seq 1 36); do
