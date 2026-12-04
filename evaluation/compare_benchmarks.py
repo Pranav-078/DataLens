@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import Any
 
 
+RELATIONSHIP_INFERENCE_MAX_RATIO = 5.0
+RELATIONSHIP_INFERENCE_MAX_ABSOLUTE_INCREASE_MS = 75.0
+PYTHON_TRACED_MEMORY_MAX_INCREASE_BYTES = 5_000_000
+
+
 TIMING_KEYS = (
     "csv_load_once",
     "profiling_median",
@@ -78,8 +83,46 @@ def compare(
         if after_memory is not None
         else after.get("memory", {}).get("python_traced_peak_bytes")
     )
+    inference_before = timing_value(before_timings, "relationship_inference_median")
+    inference_after = timing_value(after_timings, "relationship_inference_median")
+    inference_ratio = inference_after / inference_before if inference_before > 0 else None
+    inference_absolute_increase = inference_after - inference_before
+    inference_exceeded = (
+        inference_ratio is not None
+        and inference_ratio > RELATIONSHIP_INFERENCE_MAX_RATIO
+        and inference_absolute_increase > RELATIONSHIP_INFERENCE_MAX_ABSOLUTE_INCREASE_MS
+    )
+    memory_increase = (
+        int(after_peak) - int(before_peak)
+        if before_peak is not None and after_peak is not None
+        else None
+    )
+    memory_exceeded = (
+        memory_increase is not None
+        and memory_increase > PYTHON_TRACED_MEMORY_MAX_INCREASE_BYTES
+    )
+
     return {
         "comparison": "DataLens main versus feature branch",
+        "performance_budget": {
+            "passed": not inference_exceeded and not memory_exceeded,
+            "relationship_inference": {
+                "baseline_ms": inference_before,
+                "candidate_ms": inference_after,
+                "ratio": round(inference_ratio, 3) if inference_ratio is not None else None,
+                "absolute_increase_ms": round(inference_absolute_increase, 3),
+                "maximum_ratio": RELATIONSHIP_INFERENCE_MAX_RATIO,
+                "maximum_absolute_increase_ms": RELATIONSHIP_INFERENCE_MAX_ABSOLUTE_INCREASE_MS,
+                "exceeded": inference_exceeded,
+                "policy": "fail only when both the relative and absolute limits are exceeded",
+            },
+            "python_traced_peak_memory": {
+                "increase_bytes": memory_increase,
+                "maximum_increase_bytes": PYTHON_TRACED_MEMORY_MAX_INCREASE_BYTES,
+                "exceeded": memory_exceeded,
+            },
+            "scope": "Budget is calibrated to the checked-in 1,107-row fixture; it is not a production capacity target.",
+        },
         "dataset": after["dataset"],
         "baseline_environment": before["environment"],
         "candidate_environment": after["environment"],
@@ -135,7 +178,7 @@ def main() -> int:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered + "\n", encoding="utf-8")
     print(rendered)
-    return 0
+    return 0 if report["performance_budget"]["passed"] else 1
 
 
 if __name__ == "__main__":
