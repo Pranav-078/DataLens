@@ -221,23 +221,58 @@ function isProfileAggregatedIssue(value: unknown): value is ProfileAggregatedIss
 function isProfileRelationship(value: unknown): value is ProfileRelationship {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
+  const parentColumns = v.parent_columns;
+  const childColumns = v.child_columns;
+  const hasOrderedColumns = parentColumns !== undefined || childColumns !== undefined;
+  const orderedColumnsValid = !hasOrderedColumns || (
+    Array.isArray(parentColumns) &&
+    Array.isArray(childColumns) &&
+    parentColumns.length >= 1 &&
+    parentColumns.length <= 3 &&
+    parentColumns.length === childColumns.length &&
+    parentColumns.every((column) => typeof column === "string" && column.length > 0) &&
+    childColumns.every((column) => typeof column === "string" && column.length > 0) &&
+    new Set(parentColumns).size === parentColumns.length &&
+    new Set(childColumns).size === childColumns.length &&
+    parentColumns[0] === v.parent_column &&
+    childColumns[0] === v.child_column
+  );
+  const evidence = typeof v.evidence === "object" && v.evidence !== null
+    ? v.evidence as Record<string, unknown>
+    : null;
+  const isComposite = evidence?.relationship_type === "composite_foreign_key";
   return (
     typeof v.parent_table === "string" &&
+    v.parent_table.length > 0 &&
     typeof v.parent_column === "string" &&
+    v.parent_column.length > 0 &&
     typeof v.child_table === "string" &&
+    v.child_table.length > 0 &&
     typeof v.child_column === "string" &&
-    (v.parent_columns === undefined || (Array.isArray(v.parent_columns) && v.parent_columns.length >= 1 && v.parent_columns.every((column) => typeof column === "string"))) &&
-    (v.child_columns === undefined || (Array.isArray(v.child_columns) && v.child_columns.length >= 1 && v.child_columns.every((column) => typeof column === "string"))) &&
+    v.child_column.length > 0 &&
+    orderedColumnsValid &&
+    (!isComposite || (Array.isArray(parentColumns) && parentColumns.length >= 2)) &&
+    (isComposite || !hasOrderedColumns || (Array.isArray(parentColumns) && parentColumns.length === 1)) &&
     typeof v.confidence === "number" &&
+    Number.isFinite(v.confidence) &&
+    v.confidence >= 0 &&
+    v.confidence <= 1 &&
     typeof v.confidence_band === "string" &&
     typeof v.status === "string" &&
     typeof v.value_overlap === "number" &&
+    Number.isFinite(v.value_overlap) &&
+    v.value_overlap >= 0 &&
+    v.value_overlap <= 1 &&
     typeof v.orphan_count === "number" &&
+    Number.isInteger(v.orphan_count) &&
+    v.orphan_count >= 0 &&
     typeof v.orphan_percentage === "number" &&
+    Number.isFinite(v.orphan_percentage) &&
+    v.orphan_percentage >= 0 &&
+    v.orphan_percentage <= 100 &&
     Array.isArray(v.orphan_examples) &&
     v.orphan_examples.every((ex) => typeof ex === "string") &&
-    typeof v.evidence === "object" &&
-    v.evidence !== null
+    evidence !== null
   );
 }
 
