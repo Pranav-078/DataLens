@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 from app.relationships.inference import infer_many_to_many_relationships, infer_relationships
+from app.relationships.metrics import evaluate_relationship_sets
 from datasage_profiler.engine import DataProfiler
 
 
@@ -233,6 +234,13 @@ def test_composite_fixture_detects_exact_ordered_foreign_key_and_preserves_orpha
         f"Composite relationship precision/recall mismatch. "
         f"Missing={sorted(expected - actual)}; unexpected={sorted(actual - expected)}"
     )
+    metrics = evaluate_relationship_sets(expected, actual)
+    assert metrics["precision"] == 1.0
+    assert metrics["recall"] == 1.0
+    assert metrics["f1"] == 1.0
+    assert metrics["false_positives"] == 0
+    assert metrics["false_negatives"] == 0
+    assert metrics["false_positive_rate"] is None
     assert len(candidates) == 1
     relationship = candidates[0]
     assert relationship.evidence["parent_tuple_is_unique"] is True
