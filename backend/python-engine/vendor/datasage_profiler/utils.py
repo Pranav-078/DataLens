@@ -60,12 +60,12 @@ def _looks_like_date_text(text: str) -> bool:
 
 
 @lru_cache(maxsize=32)
-def _casefold_token_tuple(tokens: tuple[str, ...]) -> frozenset[str]:
+def _casefold_tokens(tokens: frozenset[str]) -> frozenset[str]:
     return frozenset(token.casefold() for token in tokens)
 
 
 @lru_cache(maxsize=32)
-def _casefold_nonempty_token_tuple(tokens: tuple[str, ...]) -> frozenset[str]:
+def _casefold_nonempty_tokens(tokens: frozenset[str]) -> frozenset[str]:
     return frozenset(token.casefold() for token in tokens if token != "")
 
 
@@ -74,8 +74,8 @@ def is_missing(value: Any, missing_tokens: Iterable[str]) -> bool:
         return True
     if isinstance(value, float) and math.isnan(value):
         return True
-    tokens = missing_tokens if isinstance(missing_tokens, tuple) else tuple(missing_tokens)
-    return str(value).strip().casefold() in _casefold_token_tuple(tokens)
+    tokens = missing_tokens if isinstance(missing_tokens, frozenset) else frozenset(missing_tokens)
+    return str(value).strip().casefold() in _casefold_tokens(tokens)
 
 
 def is_null_value(value: Any, missing_tokens: Iterable[str]) -> bool:
@@ -84,8 +84,8 @@ def is_null_value(value: Any, missing_tokens: Iterable[str]) -> bool:
         return True
     if isinstance(value, float) and math.isnan(value):
         return True
-    tokens = missing_tokens if isinstance(missing_tokens, tuple) else tuple(missing_tokens)
-    return str(value).strip().casefold() in _casefold_nonempty_token_tuple(tokens)
+    tokens = missing_tokens if isinstance(missing_tokens, frozenset) else frozenset(missing_tokens)
+    return str(value).strip().casefold() in _casefold_nonempty_tokens(tokens)
 
 
 def clean_text(value: Any) -> str:
