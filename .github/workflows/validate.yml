@@ -183,10 +183,59 @@ jobs:
             git push origin "HEAD:${{ github.ref_name }}"
           fi
 
+  windows-developer-check:
+    name: Windows PowerShell clean-checkout verification
+    runs-on: windows-latest
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/datalens
+      AUTH_ENABLED: "false"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/python-engine/pyproject.toml
+      - name: Install Python profiler dependencies
+        working-directory: backend/python-engine
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Install backend dependencies
+        working-directory: backend/node-api
+        run: npm ci
+      - name: Generate Prisma client
+        working-directory: backend/node-api
+        run: npx prisma generate
+      - name: Build Node API
+        working-directory: backend/node-api
+        run: npm run build
+      - name: Test Node API
+        working-directory: backend/node-api
+        run: npm test
+      - name: Lint Node API
+        working-directory: backend/node-api
+        run: npm run lint
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Test Python profiler
+        working-directory: backend/python-engine
+        run: python -m pytest -q
+
   production-images:
     name: Production Compose validation and image builds
-    needs: [backend, frontend, python-profiler, python-lockfile-refresh]
-    if: ${{ always() && needs.backend.result == 'success' && needs.frontend.result == 'success' && needs.python-profiler.result == 'success' && (needs.python-lockfile-refresh.result == 'success' || needs.python-lockfile-refresh.result == 'skipped') }}
+    needs: [backend, frontend, python-profiler, python-lockfile-refresh, windows-developer-check]
+    if: ${{ always() && needs.backend.result == 'success' && needs.frontend.result == 'success' && needs.python-profiler.result == 'success' && needs.windows-developer-check.result == 'success' && (needs.python-lockfile-refresh.result == 'success' || needs.python-lockfile-refresh.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out the exact release source
