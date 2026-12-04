@@ -1010,6 +1010,9 @@ class TestCompositeForeignKeyInference:
             "period_code": [f"P{i // 5}" for i in range(30)] + ["P9", "P0"],
         })
         tables = {"region_periods": parent, "sales": child}
+        # The child has one novel region value, so per-component distinct-value
+        # overlap is only 5/6 even though composite tuple containment is >90%.
+        assert len(set(child["region_code"]) & set(parent["region_code"])) / len(set(child["region_code"])) < 0.9
         result = profile(tables)
 
         relationships = infer_relationships(tables, result.tables)
