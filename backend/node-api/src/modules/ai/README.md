@@ -99,6 +99,13 @@ RAG utility tests cover:
 
 For a meaningful deployment evaluation, prepare a held-out set of real user questions with manually reviewed relevant chunk IDs and evaluate retrieval against that ground truth. Unit tests prove metric calculations, not the real-world quality of your corpus.
 
+## Provider timeout and retry behavior
+
+- Non-streaming Gemini calls use the configured `GEMINI_TIMEOUT_MS` timeout.
+- Automatic provider retries are not enabled. Transient 429/5xx or network failures are surfaced to the caller rather than silently repeating potentially billable generation requests.
+- Embedding failures mark the document indexing attempt as failed and clean up partial chunks; reranker failures fall back to the reciprocal-rank-fusion order; chat/PDF extraction failures are surfaced.
+- Streaming responses are not resumed after a connection/provider failure. The user must retry the action explicitly.
+
 ## Operational and security notes
 
 - All dataset tools are read-only; generated SQL is not executed.
