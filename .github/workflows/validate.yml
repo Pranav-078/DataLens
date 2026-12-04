@@ -78,6 +78,53 @@ jobs:
         run: npm run build
 
 
+
+  browser-e2e:
+    name: Playwright browser UI smoke
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install frontend dependencies and build
+        run: |
+          npm ci
+          npm run build
+      - name: Install pinned Playwright browser runner
+        run: |
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+      - name: Run browser UI smoke test
+        run: |
+          set -euo pipefail
+          npm run preview -- --host 127.0.0.1 > /tmp/datalens-vite-preview.log 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            cat /tmp/datalens-vite-preview.log
+            exit 1
+          fi
+          DATALENS_E2E_BASE_URL=http://127.0.0.1:4173 python e2e/smoke.py
+
+
   python-profiler:
     name: Python profiler tests
     runs-on: ubuntu-latest
@@ -236,8 +283,8 @@ jobs:
 
   production-images:
     name: Production Compose validation and image builds
-    needs: [backend, frontend, python-profiler, python-lockfile-refresh, windows-developer-check]
-    if: ${{ always() && needs.backend.result == 'success' && needs.frontend.result == 'success' && needs.python-profiler.result == 'success' && needs.windows-developer-check.result == 'success' && (needs.python-lockfile-refresh.result == 'success' || needs.python-lockfile-refresh.result == 'skipped') }}
+    needs: [backend, frontend, python-profiler, python-lockfile-refresh, windows-developer-check, browser-e2e]
+    if: ${{ always() && needs.backend.result == 'success' && needs.frontend.result == 'success' && needs.python-profiler.result == 'success' && needs.windows-developer-check.result == 'success' && needs.browser-e2e.result == 'success' && (needs.python-lockfile-refresh.result == 'success' || needs.python-lockfile-refresh.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out the exact release source
