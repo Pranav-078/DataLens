@@ -46,9 +46,8 @@ compose=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 "${compose[@]}" config --quiet
 
 if ! docker volume inspect "$STORAGE_VOLUME" >/dev/null 2>&1; then
-  echo "Uploaded-file storage volume not found: $STORAGE_VOLUME" >&2
-  echo "Set STORAGE_VOLUME to the target volume name before restoring." >&2
-  exit 1
+  echo "Creating empty recovery storage volume: $STORAGE_VOLUME"
+  docker volume create "$STORAGE_VOLUME" >/dev/null
 fi
 
 is_running() {
