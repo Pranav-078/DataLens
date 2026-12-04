@@ -112,6 +112,20 @@ function computeIssueDimension(
 ): DimensionComputation {
   const relevant = issues.filter((i) => i.dimension === dimensionKey);
 
+  for (const issue of relevant) {
+    if (
+      !Number.isFinite(issue.affectedPercentage) ||
+      issue.affectedPercentage < 0 ||
+      issue.affectedPercentage > 100 ||
+      !Number.isFinite(issue.totalRows) ||
+      issue.totalRows < 0
+    ) {
+      throw new RangeError(
+        \`Invalid quality issue scoring inputs for \${issue.tableName}.\${issue.columnName ?? "*"} (\${issue.issueType})\`
+      );
+    }
+  }
+
   if (relevant.length === 0) {
     return { score: 100, issueCount: 0, contributingIssues: [] };
   }
@@ -176,6 +190,11 @@ function computeReferentialIntegrity(relationships: ProfileRelationship[]): Refe
   // relationship. Weak or ambiguous candidates are not reliable enough to
   // influence the score until a user explicitly confirms them.
   const eligibleRelationships = relationships.filter((relationship) => {
+    if (
+      !Number.isFinite(relationship.orphan_percentage) ||
+      relationship.orphan_percentage < 0 ||
+      relationship.orphan_percentage > 100
+    ) return false;
     if (relationship.status === "rejected") return false;
     if (relationship.status === "confirmed") return true;
     const verificationLevel = relationship.evidence?.verification_level;
@@ -190,9 +209,12 @@ function computeReferentialIntegrity(relationships: ProfileRelationship[]): Refe
       childColumn: relationship.child_column,
       status: relationship.status,
       verificationLevel: relationship.evidence?.verification_level ?? null,
-      reason: relationship.status === "rejected"
-        ? "rejected_during_review"
-        : "weak_or_ambiguous_candidate_requires_confirmation",
+      reason: !Number.isFinite(relationship.orphan_percentage) ||
+        relationship.orphan_percentage < 0 || relationship.orphan_percentage > 100
+        ? "invalid_orphan_percentage"
+        : relationship.status === "rejected"
+          ? "rejected_during_review"
+          : "weak_or_ambiguous_candidate_requires_confirmation",
     }));
 
   if (eligibleRelationships.length === 0) {
@@ -204,7 +226,7 @@ function computeReferentialIntegrity(relationships: ProfileRelationship[]): Refe
       excludedRelationships,
       contributingRelationships: [],
       reason: relationships.length
-        ? "all inferred relationships were rejected or too uncertain for scoring"
+        ? "all inferred relationships were rejected, invalid or too uncertain for scoring"
         : "no relationships were inferred for this version",
     };
   }
