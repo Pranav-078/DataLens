@@ -69,6 +69,7 @@ import logging
 import re
 from time import perf_counter
 
+import numpy as np
 import pandas as pd
 
 from app import _vendor_path  # noqa: F401  (must run before importing datasage_profiler)
@@ -802,32 +803,34 @@ def _infer_composite_relationships(
     reported separately; they are never silently treated as matching tuples.
     Matching is exact after string representation (preserving leading zeros).
 
-    Source string values and missing-value masks are prepared once per column.
-    Candidate combinations reuse those arrays instead of repeatedly invoking
-    Pandas string accessors and rebuilding the same masks for every mapping.
+    Candidate columns are normalized once and cached as NumPy arrays. Tuple
+    construction and complete-row selection then avoid repeated Pandas
+    DataFrame/Series allocation inside the bounded mapping search.
     """
     best_by_child_mapping: dict[
         tuple[str, tuple[str, ...]], RelationshipCandidate
     ] = {}
 
-    # Composite search evaluates many overlapping column combinations. Cache
-    # string conversion and missing-token normalization lazily: wide tables
-    # should not pay a second full-column memory copy for unrelated columns.
-    column_data_cache: dict[tuple[str, str], tuple[pd.Series, pd.Series]] = {}
+    # Lazy caching avoids copying unrelated columns in very wide tables.
+    column_data_cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray]] = {}
 
-    def source_column_data(table_name: str, column_name: str) -> tuple[pd.Series, pd.Series]:
+    def source_column_data(
+        table_name: str, column_name: str
+    ) -> tuple[np.ndarray, np.ndarray]:
         key = (table_name, column_name)
         cached = column_data_cache.get(key)
         if cached is None:
-            values = tables[table_name][column_name].astype("string")
-            normalized = values.str.strip().str.casefold()
-            mask = values.notna() & ~normalized.isin(_MISSING_TOKENS_CASEFOLD)
-            cached = (values, mask)
+            series = tables[table_name][column_name].astype("string")
+            normalized = series.str.strip().str.casefold()
+            missing = series.notna() & ~normalized.isin(_MISSING_TOKENS_CASEFOLD)
+            cached = (
+                series.to_numpy(dtype=object, na_value=None),
+                missing.to_numpy(dtype=bool),
+            )
             column_data_cache[key] = cached
         return cached
 
-    # A parent key tuple is independent of the child table. Reuse it when
-    # evaluating the same parent key against several child tables.
+    # Parent tuple sets are independent of the child table and can be reused.
     parent_tuple_cache: dict[
         tuple[str, tuple[str, ...]], tuple[int, frozenset[tuple[str, ...]]] | None
     ] = {}
@@ -843,12 +846,12 @@ def _infer_composite_relationships(
             if profile is None or profile.inferred_type not in PRIMARY_KEY_DIAGNOSTIC_TYPES:
                 continue
             values, mask = source_column_data(parent_table, column_name)
-            values = values.loc[mask]
-            if len(values) < MIN_COMPOSITE_KEY_ROWS:
+            non_missing_values = values[mask]
+            if len(non_missing_values) < MIN_COMPOSITE_KEY_ROWS:
                 continue
             # Components that are already complete single-column keys do not
             # need a composite alternative.
-            if values.nunique(dropna=False) == len(parent_frame):
+            if len(set(non_missing_values.tolist())) == len(parent_frame):
                 continue
             parent_columns.append(column_name)
 
@@ -877,7 +880,7 @@ def _infer_composite_relationships(
                     )
                     if name_score < MIN_RELATIONSHIP_NAME_SIMILARITY:
                         continue
-                    # Only cache child columns that survive cheap type/name gates.
+                    # Cache only child columns that survive cheap type/name gates.
                     source_column_data(child_table, child_column)
                     options.append((
                         child_column,
@@ -902,25 +905,21 @@ def _infer_composite_relationships(
                 for parent_key_columns in combinations(eligible_parent_columns, key_size):
                     parent_cache_key = (parent_table, tuple(parent_key_columns))
                     if parent_cache_key not in parent_tuple_cache:
-                        parent_complete_mask = pd.Series(True, index=parent_frame.index)
-                        for column in parent_key_columns:
-                            parent_complete_mask &= source_column_data(parent_table, column)[1]
-                        if int(parent_complete_mask.sum()) != len(parent_frame):
+                        parent_components = [
+                            source_column_data(parent_table, column)
+                            for column in parent_key_columns
+                        ]
+                        # Every parent component must be complete on every row.
+                        if not all(mask.all() for _, mask in parent_components):
                             parent_tuple_cache[parent_cache_key] = None
                         else:
-                            parent_complete_frame = pd.DataFrame({
-                                column: source_column_data(parent_table, column)[0].loc[parent_complete_mask]
-                                for column in parent_key_columns
-                            })
-                            parent_tuples = list(
-                                parent_complete_frame.itertuples(index=False, name=None)
-                            )
+                            parent_tuples = zip(*(values for values, _ in parent_components))
                             parent_tuple_set = frozenset(parent_tuples)
-                            if len(parent_tuple_set) != len(parent_tuples):
+                            if len(parent_tuple_set) != len(parent_frame):
                                 parent_tuple_cache[parent_cache_key] = None
                             else:
                                 parent_tuple_cache[parent_cache_key] = (
-                                    len(parent_tuples), parent_tuple_set
+                                    len(parent_frame), parent_tuple_set
                                 )
                     parent_tuple_data = parent_tuple_cache[parent_cache_key]
                     if parent_tuple_data is None:
@@ -937,20 +936,21 @@ def _infer_composite_relationships(
                         mappings_checked += 1
 
                         child_key_columns = tuple(item[0] for item in mapping)
-                        child_complete_mask = pd.Series(True, index=child_frame.index)
-                        for column in child_key_columns:
-                            child_complete_mask &= source_column_data(child_table, column)[1]
-                        complete_child_count = int(child_complete_mask.sum())
+                        child_components = [
+                            source_column_data(child_table, column)
+                            for column in child_key_columns
+                        ]
+                        child_complete_mask = np.logical_and.reduce(
+                            [mask for _, mask in child_components]
+                        )
+                        complete_indices = np.flatnonzero(child_complete_mask)
+                        complete_child_count = int(complete_indices.size)
                         if complete_child_count < MIN_COMPOSITE_KEY_ROWS:
                             continue
 
-                        child_complete_frame = pd.DataFrame({
-                            column: source_column_data(child_table, column)[0].loc[child_complete_mask]
-                            for column in child_key_columns
-                        })
-                        child_tuples = list(
-                            child_complete_frame.itertuples(index=False, name=None)
-                        )
+                        child_tuples = list(zip(*(
+                            values[complete_indices] for values, _ in child_components
+                        )))
                         child_tuple_set = set(child_tuples)
                         if not child_tuple_set:
                             continue
