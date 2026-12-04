@@ -913,11 +913,12 @@ def _infer_composite_relationships(
             non_missing_values = values[mask]
             if len(non_missing_values) < MIN_COMPOSITE_KEY_ROWS:
                 continue
-            parent_value_sets[column_name] = set(non_missing_values.tolist())
+            non_missing_value_set = set(non_missing_values.tolist())
             # Components that are already complete single-column keys do not
             # need a composite alternative.
-            if len(set(non_missing_values.tolist())) == len(parent_frame):
+            if len(non_missing_value_set) == len(parent_frame):
                 continue
+            parent_value_sets[column_name] = non_missing_value_set
             parent_columns.append(column_name)
 
         if len(parent_columns) < 2:
