@@ -1117,3 +1117,28 @@ class TestCompositeForeignKeyInference:
             for item in candidates
         )
 
+    def test_preserves_leading_zeroes_in_composite_tuple_matching(self):
+        parent = pd.DataFrame({
+            "region_code": [f"{i % 5:03d}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        child = pd.DataFrame({
+            "region_code": [f"{i % 5:03d}" for i in range(30)] + ["1"],
+            "period_code": [f"P{i // 5}" for i in range(30)] + ["P0"],
+        })
+        tables = {"region_periods": parent, "sales": child}
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        composite = [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+            and relationship.parent_table == "region_periods"
+            and relationship.child_table == "sales"
+        ]
+
+        assert len(composite) == 1
+        assert composite[0].orphan_count == 1
+        assert composite[0].orphan_examples == ["1 | P0"]
+        assert composite[0].evidence["tuple_containment"] < 1.0
+
