@@ -107,5 +107,7 @@ For a meaningful deployment evaluation, prepare a held-out set of real user ques
 - When no documents are indexed, document retrieval is skipped; dataset-tool chat can still proceed.
 - PDF text extraction currently relies on Gemini native PDF extraction. Page-aware chunking and page-number citations are not implemented; chunk citations use document, chunk index and section heading. Scanned/image-only documents can require OCR.
 - Hybrid search is not a guarantee of factual correctness. Validate citations and dataset measurements against the source files.
-- Single-admin authentication is not tenant isolation. Do not expose this preview to independent customers without user/project authorization and a security review.
+- With `AUTH_ENABLED=true`, signed sessions are tied to registered user IDs and project-scoped routes enforce project ownership. `AUTH_ALLOW_REGISTRATION` controls new account creation. The legacy configured administrator login has no user ID and must not be treated as a tenant boundary. `AUTH_ENABLED=false` bypasses authentication and is for local development only.
+- Authentication-attempt and upload-concurrency guards are process-local, not distributed. Multi-replica deployments need a shared rate-limit/concurrency store or equivalent edge protection; do not claim cross-replica enforcement.
+- Production startup requires HTTPS `PUBLIC_ORIGIN`, a random `AUTH_COOKIE_SECRET`, and an accurate `TRUST_PROXY_HOPS` value. Review deployment-specific authorization, cookie and reverse-proxy settings before exposing the service to independent customers.
 - Review Gemini data-use terms and deployment region requirements before processing confidential customer documents.
