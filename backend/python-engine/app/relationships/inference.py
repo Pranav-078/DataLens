@@ -956,7 +956,7 @@ def _infer_composite_relationships(
                     # A composite tuple can only match when every mapped component
                     # shares at least one non-missing value. This exact zero-overlap
                     # prefilter is safe; it does not impose a lossy per-column ratio.
-                    if not parent_value_sets[parent_column].intersection(child_value_sets[child_column]):
+                    if parent_value_sets[parent_column].isdisjoint(child_value_sets[child_column]):
                         continue
                     options.append((
                         child_column,
