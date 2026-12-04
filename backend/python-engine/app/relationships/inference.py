@@ -90,7 +90,7 @@ MAX_PARENT_NULL_PCT = 0.10
 MIN_PARENT_DISTINCT_COUNT = 20
 MIN_SMALL_DIMENSION_DISTINCT_COUNT = 2
 MIN_SMALL_DIMENSION_CONTAINMENT = 0.80
-MIN_SMALL_DIMENSION_NAME_SIMILARITY = 0.65
+MIN_SMALL_DIMENSION_NAME_SIMILARITY = 0.85
 PARENT_CANDIDATE_TYPES = frozenset({"integer", "string"})
 
 # Stage 1 — hard gates applied before any relationship can be scored.
@@ -563,7 +563,7 @@ def _evaluate_pair(
     # Small lookup dimensions (region, currency, language, category) are valid
     # parent keys too. Admit them only with strong containment AND semantic
     # agreement so coincidental low-cardinality overlap is not promoted.
-    if parent_profile.unique_count < MIN_SMALL_DIMENSION_DISTINCT_COUNT:
+    if parent_profile.unique_count < MIN_PARENT_DISTINCT_COUNT:
         if containment_result.containment < MIN_SMALL_DIMENSION_CONTAINMENT:
             return None
         if name_sim < MIN_SMALL_DIMENSION_NAME_SIMILARITY:
