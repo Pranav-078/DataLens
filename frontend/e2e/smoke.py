@@ -73,6 +73,10 @@ def main() -> None:
         ]:
             page.get_by_role("link", name=link_name).click()
             page.wait_for_url(f"**{path}")
+            page.wait_for_function(
+                "(expected) => document.querySelector('.crumb strong')?.textContent === expected",
+                arg=breadcrumb,
+            )
             assert page.locator(".crumb strong").inner_text() == breadcrumb
 
         page.get_by_role("button", name="Switch to dark mode").click()
