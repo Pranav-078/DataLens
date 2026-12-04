@@ -155,8 +155,8 @@ describe.skipIf(!pythonAvailable)(
       const app = await loadAppPointedAtRealPython();
       const response = await request(app)
         .post("/uploads/validate")
-        .attach("files", Buffer.from("region_code,period_code\\n" + parentRows.join("\\n") + "\\n"), "region_periods.csv")
-        .attach("files", Buffer.from("sale_id,region_code,period_code\\n" + childRows.join("\\n") + "\\n"), "sales.csv");
+        .attach("files", Buffer.from("region_code,period_code\n" + parentRows.join("\n") + "\n"), "region_periods.csv")
+        .attach("files", Buffer.from("sale_id,region_code,period_code\n" + childRows.join("\n") + "\n"), "sales.csv");
 
       expect(response.status).toBe(200);
       const { prisma } = await import("../src/db/prisma.js");
