@@ -20,6 +20,7 @@ import pytest
 from app.relationships.inference import (
     infer_relationships,
     name_similarity,
+    name_similarity_at_least,
     type_exactness,
     _is_parent_candidate,
     _compute_containment,
@@ -319,6 +320,27 @@ class TestNameSimilarity:
         a = name_similarity("customers", "id", "orders", "customer_id")
         b = name_similarity("customers", "id", "orders", "customer_id")
         assert a == b
+
+    def test_threshold_prefilter_preserves_accepted_scores(self):
+        pairs = [
+            ("customers", "customer_id", "orders", "customer_id"),
+            ("customers", "id", "orders", "customer_id"),
+            ("regions", "region_code", "sales", "region_code"),
+        ]
+        for parent_table, parent_column, child_table, child_column in pairs:
+            expected = name_similarity(parent_table, parent_column, child_table, child_column)
+            actual = name_similarity_at_least(
+                parent_table, parent_column, child_table, child_column, 0.30
+            )
+            if expected >= 0.30:
+                assert actual == expected
+            else:
+                assert actual is None
+
+    def test_threshold_prefilter_rejects_names_below_threshold(self):
+        assert name_similarity_at_least(
+            "customers", "id", "orders", "shipping_zone", 0.30
+        ) is None
 
 
 class TestTypeExactness:
