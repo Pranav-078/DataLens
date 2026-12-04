@@ -30,9 +30,9 @@ This section supersedes time-sensitive implementation claims in the historical b
 
 ### Current unresolved or unverified items
 
-- The latest-head run for the later UI badge and documentation changes must pass. The restore drill and performance budget have already passed on commit `b74319d`.
+- Latest-head workflow 47266386737 passed all code, browser, Windows, production Compose, image-build, upload, backup and isolated restore jobs on code commit 389329d6de16a41dc520e1d391736f07bb59d678.
 - The current benchmark fixture is small and synthetic. Large, wide, high-cardinality and real-world multi-table benchmarks remain necessary before claiming scalability.
-- Browser-driven end-to-end testing of all visible frontend workflows has not been completed; CI verifies the production build and API/Compose smoke paths.
+- Playwright browser UI coverage now passes for signup, CSV upload, profiling result, dashboard, relationship review/refresh/rebuild, AI stream, theme and logout. The browser suite uses mocked API responses; a full browser-to-live-API/database flow remains unverified.
 - The composite fixture is synthetic. Independent real-world ground truth and adversarial evaluation are still needed.
 - Quality-score row overlap remains an explicit approximation, not exact row-union scoring.
 - The restore script's isolated CI drill passed; a real off-host backup restore on the eventual hosting provider remains an operator task.
@@ -62,7 +62,7 @@ The historical findings below describe the state at the audited main commit, not
 | Performance tooling | `evaluation/relationship_benchmark.py`, `tests/test_relationship_benchmark.py` | Repeatable warm-up/repeat timing report covers loading, profiling and relationship inference, reports medians and deterministic output. It explicitly does not infer accuracy for unlabelled datasets. |
 | API persistence | `backend/node-api/src/repo`, `src/services/uploadProfilingService.ts`, Prisma schema | Persistence layer and upload orchestration exist; deeper transaction/recovery review remains pending. |
 | Quality score | `backend/node-api/src/modules/quality/qualityScore.ts` | Dimension weights, severity caps, referential-integrity calculation and breakdown are implemented. The module documents a limitation: overlapping row-level issues can be double-counted because full affected-row sets are not persisted. |
-| Frontend | `frontend/src/pages` | Dashboard, datasets, issues, login, relationships, upload and AI workspace pages exist. Interaction-by-interaction end-to-end verification remains pending. |
+| Frontend | `frontend/src/pages`, `frontend/e2e/smoke.py` | Dashboard, datasets, issues, login, relationships, upload and AI workspace pages exist. Playwright browser smoke covers the core UI journey with a deterministic mocked API; live browser-to-API persistence remains pending. |
 | AI/RAG | `backend/node-api/src/modules/ai`, README and docs | Gemini integration and hybrid retrieval are present. Provider-independent core workflow and failure-mode testing remain pending. |
 | Deployment/CI | `docker-compose.yml`, `docker-compose.production.yml`, `.github/workflows/validate.yml` | Separate local/production Compose definitions and a multi-job validation workflow exist. Real target-host deployment and load testing are not established by CI. |
 
@@ -155,3 +155,14 @@ This verifies that the configured CI jobs passed on that commit. It does not pro
 - [ ] Complete route-by-route API and UI interaction audit.
 - [ ] Verify manual relationship confirm/reject behavior and persistence, if implemented.
 - [ ] Complete target-host load, backup/restore, TLS and operational security checks before claiming production readiness.
+
+
+## Latest-head verification addendum (2026-12-04)
+
+- Workflow 47266386737 passed on code commit 389329d6de16a41dc520e1d391736f07bb59d678.
+- Python profiler: 166 passed, 4 skipped; Node API: 235 passed across 21 test files; React production build, Windows clean-checkout verification and Playwright browser smoke passed.
+- Production Compose validation, production API/migration/profiler/frontend image builds, auth and origin protections, cross-project isolation, DB privilege restrictions and real Node → Python → PostgreSQL upload passed.
+- The same workflow created and checksum-verified a coordinated database/storage backup, restored it into a separate Compose project, checked restored records and uploaded files, verified readiness and authenticated login.
+- Browser E2E uses mocked API responses; it does not establish real database persistence through the browser or live Gemini provider behaviour. The separate production smoke does exercise real API/database upload and restore paths.
+- The CI performance comparison passed its fixture guard (11.213 ms baseline; 83.690 ms candidate; 7.464x; +72.477 ms). It is not a production capacity claim, and Python tracemalloc may omit native allocations.
+- Independent real-world ground truth, target-host deployment, TLS/firewall/secrets/monitoring, off-host restore and multi-replica coordination remain outside the evidence provided by CI.

@@ -90,30 +90,30 @@ The current CI performance budget is calibrated to the fixture: fail only when i
 
 | Area | Status |
 |---|---|
-| Python profiler tests | Passed on last fully green checkpoint; latest-head run pending |
-| Node API build/tests/lint | Passed on last fully green checkpoint; latest-head run pending |
-| React production build | Passed on last fully green checkpoint; latest-head run pending |
-| Windows PowerShell install/build/test | Passed on last fully green checkpoint; latest-head run pending |
+| Python profiler tests | Passed on latest-head workflow 47266386737 (166 passed, 4 skipped) |
+| Node API build/tests/lint | Passed on latest-head workflow 47266386737 (235 tests across 21 files) |
+| React production build | Passed on latest-head workflow 47266386737 |
+| Windows PowerShell clean-checkout verification | Passed on latest-head workflow 47266386737: Node API install/build/test/lint, Prisma generation, frontend install/build and Python tests |
+| Playwright browser UI smoke | Passed on latest-head workflow 47266386737: signup, CSV upload, profiling result, dashboard, relationship review/refresh/rebuild, AI stream, theme and logout; API responses are mocked |
 | Composite labelled fixture metrics | Passed; synthetic fixture only |
-| PostgreSQL migration and production Compose smoke | Passed on last fully green checkpoint |
-| Backup creation and checksum verification | Passed on last fully green checkpoint |
-| Guarded restore script in isolated Compose | Passed on run 47262652025; off-host restore not verified |
-| Performance regression budget | Passed on run 47262652025; latest-head UI/docs run pending |
-| Browser-driven frontend end-to-end flows | Not verified |
-| Large/wide/high-cardinality benchmarks | Not verified |
+| Relationship scalability harness | Passed on latest-head workflow 47266386737; same-runner comparison baseline 11.213 ms vs candidate 83.690 ms (7.464x, +72.477 ms), within the configured fixture guard |
+| Python-traced memory benchmark | Completed; traced allocations do not include all native Pandas/NumPy allocations |
+| Production Compose configuration and image builds | Passed on latest-head workflow 47266386737 |
+| Production auth/origin/project isolation and DB privilege checks | Passed on latest-head workflow 47266386737 |
+| Real Node → Python → PostgreSQL upload smoke | Passed on latest-head workflow 47266386737 |
+| Coordinated backup/checksum and isolated Compose restore | Passed on latest-head workflow 47266386737; restored users, projects, version, tables, relationships, storage files and login |
 | Independent real-world relationship ground truth | Not verified |
+| Full live-browser + real API/DB workflow | Not verified; browser test uses deterministic mocked API |
 | Actual target-host deployment and off-host restore | Not verified |
 
 ## Remaining work
 
-1. Recover the latest workflow run for the current branch HEAD and fix any real failures. Do not treat superseded run failures as current once a fix has passed.
-2. Verify the new isolated restore-script drill and the adjusted performance budget on latest HEAD.
-3. Continue adversarial relationship evaluation: reciprocal schemas, misleading names, multiple plausible mappings, small parent tables and mixed identifier types.
-4. Add medium/large/wide/high-cardinality performance benchmarks and report memory with a metric that includes native allocations where possible.
-5. Complete browser-driven E2E coverage for upload, profiling, dashboard, relationship review/refresh persistence and AI workspace.
-6. Review the issue-overlap approximation and decide whether compact per-table row-union summaries should be persisted; do not claim exact deduplication until implemented.
-7. Run independent real-world ground-truth evaluation; do not tune thresholds only to synthetic fixtures.
-8. Perform a real isolated restore using off-host backup media on the eventual hosting provider before claiming operational readiness.
+1. Run independent relationship evaluation against real-world, independently labelled ground truth; do not claim production accuracy from synthetic fixtures.
+2. Extend representative hardware and high-cardinality performance/capacity testing; include native Pandas/NumPy allocation measurements where possible. The current CI benchmark is a deterministic regression guard, not a capacity guarantee.
+3. Review the issue-overlap approximation and decide whether compact per-table row-union summaries should be persisted; do not claim exact deduplication until implemented.
+4. Before a real deployment, perform an off-host restore using the target provider's backup media and configure TLS ingress, firewall, secrets, monitoring, alerting and capacity/load testing.
+5. Exercise browser workflows against a live authenticated API/database and validate live Gemini generation/embedding with real credentials; current browser and AI tests use deterministic mocks/stubs.
+6. Keep the documented single-API-replica topology until auth-attempt and upload-concurrency coordination is moved to shared infrastructure.
 
 ## Continuation rules
 
@@ -129,6 +129,17 @@ The current CI performance budget is calibrated to the fixture: fail only when i
 - The top-level profiler response now requires non-negative safe-integer table/finding counts and requires tableCount to match the returned table array.
 - Added regression tests for negative counts, out-of-range percentages, mismatched column counts and mismatched table counts.
 - Changes were committed to audit/phase1-project-baseline in commits 656f69da91e074538a397c5f52b0c53a44757dda and 9bac8e513a173f349038fd028bda27ef74e08945.
-- Verification status: these two commits were made after workflow run 47263355931 started, so that run does not verify these changes. A latest-head run is required. Do not treat this hardening as CI-verified until then.
+- Latest-head verification: workflow 47266386737 passed after this hardening, including the Node API suite and production Compose checks.
 - Follow-up hardening also applies the same non-negative safe-integer table-count rule to the relationship-only profiler endpoint, with tests for negative/fractional counts and a valid empty response.
-- Follow-up commits: 149e990f13e2431f82e0af8895156844f52cbe04 and e1fb1c1efdb2a075dcedea144a60dbf6e836ef41. CI verification is still pending for these changes.
+- Follow-up commits: 149e990f13e2431f82e0af8895156844f52cbe04 and e1fb1c1efdb2a075dcedea144a60dbf6e836ef41. These changes are covered by the passing latest-head workflow 47266386737.
+
+## Continuation — browser E2E and latest-head verification (2026-12-04)
+
+- Added frontend/e2e/smoke.py and a dedicated Playwright Chromium CI job on Ubuntu 24.04. The browser test covers account creation, CSV file selection, profiling completion, dashboard metrics, relationship confirmation, refresh/rebuild persistence in the UI, AI streamed-response rendering, theme switching and logout.
+- The browser suite uses deterministic mocked API responses. It verifies browser/UI behaviour, not real database persistence or live Gemini provider behaviour. The production Compose job separately validates the real Node → Python → PostgreSQL upload, auth/project isolation, DB privileges, backup and isolated restore.
+- Fixed the browser harness to target the CSV file input explicitly and emit real SSE record delimiters. Latest-head browser test passed in workflow 47266386737.
+- Updated profiler table response fixtures to satisfy the stricter tableCount/columns contract. Node API suite passed 235 tests across 21 files. Python profiler suite passed 166 tests with 4 skipped.
+- The casing detector test now reflects the existing Issue.observed_value safe-string contract and separately asserts the structured variants array in details; production serialization was not weakened.
+- Latest code commit verified by workflow 47266386737: 389329d6de16a41dc520e1d391736f07bb59d678. All main jobs and Production Compose validation/image build/smoke/backup/restore checks passed.
+- CI performance comparison on the checked-in fixture: baseline 11.213 ms, candidate 83.690 ms, ratio 7.464x, absolute increase 72.477 ms; within the configured guard. This is not a production capacity result, and Python tracemalloc excludes some native allocations.
+- Remaining operator/validation work is listed above; do not claim real-world accuracy or target-host production readiness.
