@@ -1030,3 +1030,31 @@ class TestCompositeForeignKeyInference:
             relationship for relationship in relationships
             if relationship.evidence.get("relationship_type") == "composite_foreign_key"
         ]
+
+    def test_empty_and_whitespace_composite_components_are_partial_nulls(self):
+        parent = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        child = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)] + ["R9", None, "", "R1"],
+            "period_code": [f"P{i // 5}" for i in range(30)] + ["P9", "P0", "P1", "   "],
+        })
+        tables = {"region_periods": parent, "sales": child}
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        composite = [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+            and relationship.parent_table == "region_periods"
+            and relationship.child_table == "sales"
+        ]
+
+        assert len(composite) == 1
+        relationship = composite[0]
+        assert relationship.evidence["child_complete_tuple_rows"] == 31
+        assert relationship.evidence["child_partial_null_tuple_rows"] == 3
+        assert relationship.evidence["unmatched_child_rows"] == 1
+        assert relationship.orphan_examples == ["R9 | P9"]
+
