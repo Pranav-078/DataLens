@@ -43,6 +43,14 @@ async function loadClientPointedAt(url: string, timeoutMs = 500) {
   return mod.callProfilerStub;
 }
 
+async function loadProfileTablesPointedAt(url: string, timeoutMs = 500) {
+  process.env.PROFILER_BASE_URL = url;
+  process.env.PROFILER_TIMEOUT_MS = String(timeoutMs);
+  vi.resetModules();
+  const mod = await import("../src/modules/uploads/profilerClient.js");
+  return mod.profileTables;
+}
+
 describe("profilerClient — success", () => {
   it("returns the parsed body on a valid 200 response", async () => {
     nextHandler = (_req, res) => {
@@ -133,3 +141,62 @@ describe("profilerClient — distinct failure mappings", () => {
     expect(codes.size).toBe(5);
   });
 });
+
+describe("profilerClient — composite relationship contract", () => {
+  const validCompositeRelationship = {
+    parent_table: "region_periods",
+    parent_column: "region_code",
+    child_table: "sales",
+    child_column: "region_code",
+    parent_columns: ["region_code", "period_code"],
+    child_columns: ["region_code", "period_code"],
+    confidence: 0.97,
+    confidence_band: "high",
+    status: "inferred",
+    value_overlap: 0.97,
+    orphan_count: 1,
+    orphan_percentage: 3.2,
+    orphan_examples: ["1 | P0"],
+    evidence: { relationship_type: "composite_foreign_key" },
+  };
+
+  it("accepts a valid ordered composite relationship", async () => {
+    nextHandler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        status: "profiled",
+        tableCount: 0,
+        findingCount: 0,
+        tables: [],
+        findings: [],
+        relationships: [validCompositeRelationship],
+      }));
+    };
+    const profileTables = await loadProfileTablesPointedAt(baseUrl);
+    await expect(profileTables([])).resolves.toMatchObject({
+      relationships: [validCompositeRelationship],
+    });
+  });
+
+  it("rejects mismatched ordered parent and child component arrays", async () => {
+    nextHandler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        status: "profiled",
+        tableCount: 0,
+        findingCount: 0,
+        tables: [],
+        findings: [],
+        relationships: [{
+          ...validCompositeRelationship,
+          child_columns: ["region_code"],
+        }],
+      }));
+    };
+    const profileTables = await loadProfileTablesPointedAt(baseUrl);
+    await expect(profileTables([])).rejects.toMatchObject({
+      code: ErrorCode.PROFILER_BAD_RESPONSE,
+    });
+  });
+});
+
