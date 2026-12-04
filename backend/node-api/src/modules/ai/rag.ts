@@ -47,7 +47,7 @@ export function resolveOrderedColumnNames(
     ? orderedIds
     : [legacyId];
   return ids.map(id => namesById.get(id) ?? (
-    id === legacyId ? legacyName : \`[missing column: \${id}]\`
+    id === legacyId ? legacyName : `[missing column: ${id}]`
   ));
 }
 
