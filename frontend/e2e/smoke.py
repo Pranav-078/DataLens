@@ -55,7 +55,7 @@ def main() -> None:
         page.get_by_role("tab", name="Create account").click()
         page.get_by_label("Full name").fill("Browser Test")
         page.get_by_label("Email address").fill("browser-e2e@example.test")
-        page.get_by_label("Password").fill("StrongTestPassword123!")
+        page.locator("#account-password").fill("StrongTestPassword123!")
         page.get_by_label("Confirm password").fill("StrongTestPassword123!")
         page.locator("form button[type='submit']").click()
 
