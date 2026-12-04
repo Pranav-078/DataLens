@@ -63,6 +63,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from functools import lru_cache
 from itertools import combinations, product
 from typing import AbstractSet, Any, Optional
 import logging
@@ -182,6 +183,7 @@ class _ContainmentResult:
     orphan_examples: list[str]
 
 
+@lru_cache(maxsize=4096)
 def _normalize_token(column_name: str) -> str:
     """"Customer_ID" -> "customer"; "customerId" -> "customerid" (no
     camelCase splitting attempted — kept simple and documented as such)."""
@@ -190,6 +192,7 @@ def _normalize_token(column_name: str) -> str:
     return stripped or token  # never return an empty string
 
 
+@lru_cache(maxsize=4096)
 def _identifier_name_core(value: str) -> str:
     normalized = _normalize_token(value)
     for suffix in _IDENTIFIER_SUFFIXES:
@@ -198,6 +201,7 @@ def _identifier_name_core(value: str) -> str:
     return normalized
 
 
+@lru_cache(maxsize=8192)
 def name_similarity(parent_table: str, parent_column: str, child_table: str, child_column: str) -> float:
     """Return a deterministic name-semantic score without treating generic
     suffixes such as id/code/ref as meaningful overlap.
@@ -232,6 +236,7 @@ def name_similarity(parent_table: str, parent_column: str, child_table: str, chi
     return SequenceMatcher(None, parent_core or parent_norm, child_core or child_norm).ratio()
 
 
+@lru_cache(maxsize=8192)
 def name_similarity_at_least(
     parent_table: str,
     parent_column: str,
@@ -890,11 +895,13 @@ def _infer_composite_relationships(
             continue
         parent_profiles = profiles_by_table[parent_table]
         parent_columns: list[str] = []
+        parent_data_by_column: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         for column_name in parent_frame.columns:
             profile = parent_profiles.get(column_name)
             if profile is None or profile.inferred_type not in PRIMARY_KEY_DIAGNOSTIC_TYPES:
                 continue
             values, mask = source_column_data(parent_table, column_name)
+            parent_data_by_column[column_name] = (values, mask)
             non_missing_values = values[mask]
             if len(non_missing_values) < MIN_COMPOSITE_KEY_ROWS:
                 continue
@@ -915,10 +922,10 @@ def _infer_composite_relationships(
                 continue
             child_profiles = profiles_by_table[child_table]
 
-            options_by_parent_column: dict[str, list[tuple[str, float, float]]] = {}
+            options_by_parent_column: dict[str, list[tuple[str, float, float, np.ndarray, np.ndarray]]] = {}
             for parent_column in parent_columns:
                 parent_type = parent_profiles[parent_column].inferred_type
-                options: list[tuple[str, float, float]] = []
+                options: list[tuple[str, float, float, np.ndarray, np.ndarray]] = []
                 for child_column, child_profile in sorted(child_profiles.items()):
                     if child_column not in child_frame.columns:
                         continue
@@ -930,12 +937,15 @@ def _infer_composite_relationships(
                     )
                     if name_score is None:
                         continue
-                    # Cache only child columns that survive cheap type/name gates.
-                    source_column_data(child_table, child_column)
+                    # Keep the normalized source arrays with the option so
+                    # the inner mapping loop avoids repeated cache lookups.
+                    child_values, child_mask = source_column_data(child_table, child_column)
                     options.append((
                         child_column,
                         name_score,
                         type_exactness(parent_type, child_profile.inferred_type),
+                        child_values,
+                        child_mask,
                     ))
                 options.sort(key=lambda item: (-item[1], -item[2], item[0]))
                 if options:
@@ -956,7 +966,7 @@ def _infer_composite_relationships(
                     parent_cache_key = (parent_table, tuple(parent_key_columns))
                     if parent_cache_key not in parent_tuple_cache:
                         parent_components = [
-                            source_column_data(parent_table, column)
+                            parent_data_by_column[column]
                             for column in parent_key_columns
                         ]
                         # Every parent component must be complete on every row.
@@ -987,8 +997,7 @@ def _infer_composite_relationships(
 
                         child_key_columns = tuple(item[0] for item in mapping)
                         child_components = [
-                            source_column_data(child_table, column)
-                            for column in child_key_columns
+                            (item[3], item[4]) for item in mapping
                         ]
                         child_complete_mask = np.logical_and.reduce(
                             [mask for _, mask in child_components]
