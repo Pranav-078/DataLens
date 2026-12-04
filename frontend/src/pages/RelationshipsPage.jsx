@@ -46,7 +46,7 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
     ? item.childColumns : Array.isArray(item.evidence?.child_columns) ? item.evidence.child_columns : [item.childColumn]
   ).filter(Boolean);
   const isComposite = parentColumns.length > 1 || childColumns.length > 1;
-  const isAmbiguous = item.evidence?.verification_level === "ambiguous_inferred";
+  const isAmbiguous = item.status === "inferred" && item.evidence?.verification_level === "ambiguous_inferred";
   const scalarEvidence = Object.entries(item.evidence || {}).filter(([, value]) =>
     value === null || ["string", "number", "boolean"].includes(typeof value)
   );
