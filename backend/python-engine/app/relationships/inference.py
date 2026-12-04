@@ -1135,6 +1135,13 @@ def _infer_composite_relationships(
             candidate.evidence["competing_parent_mappings"] = (
                 competing_parents if ambiguous else []
             )
+            candidate.evidence["other_candidate_parents"] = [
+                parent for parent in competing_parents
+                if (
+                    parent["parent_table"] != candidate.parent_table
+                    or tuple(parent["parent_columns"]) != candidate.parent_columns
+                )
+            ]
             if ambiguous:
                 candidate.evidence["verification_level"] = "ambiguous_inferred"
                 reasons = list(candidate.evidence.get("uncertainty_reasons", []))
