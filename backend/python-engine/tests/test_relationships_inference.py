@@ -1143,3 +1143,31 @@ class TestCompositeForeignKeyInference:
         assert composite[0].orphan_examples == ["1 | P0"]
         assert composite[0].evidence["tuple_containment"] < 1.0
 
+    def test_marks_reciprocal_composite_relationships_as_directionally_ambiguous(self):
+        shared_values = {
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        }
+        tables = {
+            "source_a": pd.DataFrame(shared_values),
+            "source_b": pd.DataFrame(shared_values),
+        }
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        reciprocal = [
+            item for item in relationships
+            if item.evidence.get("relationship_type") == "composite_foreign_key"
+        ]
+
+        assert {
+            (item.parent_table, item.child_table) for item in reciprocal
+        } == {("source_a", "source_b"), ("source_b", "source_a")}
+        assert all(
+            item.evidence["reciprocal_candidate"] is True
+            and item.evidence["verification_level"] == "ambiguous_inferred"
+            and "reciprocal_composite_relationship_candidates"
+            in item.evidence["uncertainty_reasons"]
+            for item in reciprocal
+        )
+
