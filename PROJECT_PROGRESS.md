@@ -122,3 +122,11 @@ The current CI performance budget is calibrated to the fixture: fail only when i
 - Inspect current branch HEAD and workflow status before every continuation.
 - Commit only focused, tested changes. A commit is not proof of completion.
 - If work pauses, update this file with the exact latest commit SHA, CI run, failures and remaining tasks.
+
+## Continuation — profiler response contract hardening (2026-12-04)
+
+- Tightened the Node API boundary validation for Python profiler table summaries: row/column/profiled-row counts must be non-negative safe integers; profiled rows cannot exceed source rows; returned column arrays must match the declared column count; column counts and percentages must be within valid bounds; uniqueness ratios must be finite and within 0–1.
+- The top-level profiler response now requires non-negative safe-integer table/finding counts and requires tableCount to match the returned table array.
+- Added regression tests for negative counts, out-of-range percentages, mismatched column counts and mismatched table counts.
+- Changes were committed to audit/phase1-project-baseline in commits 656f69da91e074538a397c5f52b0c53a44757dda and 9bac8e513a173f349038fd028bda27ef74e08945.
+- Verification status: these two commits were made after workflow run 47263355931 started, so that run does not verify these changes. A latest-head run is required. Do not treat this hardening as CI-verified until then.
