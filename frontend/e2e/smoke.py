@@ -174,9 +174,9 @@ def main() -> None:
                 status=200,
                 content_type="text/event-stream",
                 body=(
-                    'data: {"type":"meta","sessionId":"session-e2e","sources":[]}\\n\\n'
-                    'data: {"type":"delta","text":"Hello from the DataLens test assistant."}\\n\\n'
-                    'data: {"type":"done","messageId":"message-e2e"}\\n\\n'
+                    'data: {"type":"meta","sessionId":"session-e2e","sources":[]}\n\n'
+                    'data: {"type":"delta","text":"Hello from the DataLens test assistant."}\n\n'
+                    'data: {"type":"done","messageId":"message-e2e"}\n\n'
                 ),
             ),
         )
@@ -198,7 +198,7 @@ def main() -> None:
         page.locator("input[type='file']").first.set_input_files({
             "name": "customers.csv",
             "mimeType": "text/csv",
-            "buffer": b"id,email\\n1,ada@example.test\\n2,grace@example.test\\n",
+            "buffer": b"id,email\n1,ada@example.test\n2,grace@example.test\n",
         })
         page.locator(".profile-mode-option").nth(1).click()
         assert page.locator(".profile-mode-option").nth(1).get_attribute("aria-pressed") == "true"
