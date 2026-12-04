@@ -143,7 +143,7 @@ npm ci
 npm run build
 ```
 
-The commands above document the expected Windows workflow; they have not been executed on a clean Windows machine in this session. If Docker Desktop, Node, or Python reports a version/platform error, capture the exact output before changing dependencies or lockfiles.
+The `windows-developer-check` job in `.github/workflows/validate.yml` runs the clean Windows Node API install/build/test/lint, frontend install/build, Prisma generation and Python install/test steps. Docker Desktop itself and the full Compose runtime are not available in that hosted Windows job, so verify `docker compose up --build` on the target Windows machine before relying on it. If Docker Desktop, Node, or Python reports a version/platform error, capture the exact output before changing dependencies or lockfiles.
 
 ## Main application capabilities
 
