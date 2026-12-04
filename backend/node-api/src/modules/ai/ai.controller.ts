@@ -425,7 +425,7 @@ export async function runAgentTool(tool: string, projectId: string, versionId?: 
           select: { id: true, columnName: true },
         })
       : [];
-    const namesById = new Map(columns.map(column => [column.id, column.columnName]));
+    const namesById = new Map<string, string>(columns.map(column => [column.id, column.columnName] as const));
     const resolvedRelationships = relationships.map(relationship => ({
       parentTable: relationship.parentTable.tableName,
       parentColumns: resolveOrderedColumnNames(
