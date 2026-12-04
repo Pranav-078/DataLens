@@ -115,6 +115,8 @@ jobs:
         run: python ../../evaluation/relationship_accuracy.py --dataset-dir ../../fixtures/data/v3_schema_drift
       - name: Evaluate relationships against labelled composite fixture
         run: python ../../evaluation/relationship_accuracy.py --dataset-dir ../../fixtures/data/v4_composite
+      - name: Benchmark relationship inference at multiple scales
+        run: python ../../evaluation/relationship_scalability.py --output /tmp/datalens-relationship-scalability.json
       - name: Benchmark main and candidate on identical clean fixture
         run: |
           set -euo pipefail
