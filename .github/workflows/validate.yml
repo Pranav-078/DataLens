@@ -81,7 +81,7 @@ jobs:
 
   browser-e2e:
     name: Playwright browser UI smoke
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
