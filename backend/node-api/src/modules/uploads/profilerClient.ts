@@ -174,17 +174,16 @@ function isNonNegativeInteger(value: unknown): value is number {
 function isColumnProfileSummary(value: unknown, tableRowCount: number): value is ColumnProfileSummary {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
-  const optionalCountsValid =
-    (v.nonNullCount === undefined || isNonNegativeInteger(v.nonNullCount)) &&
-    (v.emptyStringCount === undefined || isNonNegativeInteger(v.emptyStringCount)) &&
-    (v.whitespaceOnlyCount === undefined || isNonNegativeInteger(v.whitespaceOnlyCount));
   const countsValid =
     isNonNegativeInteger(v.nullCount) &&
     isNonNegativeInteger(v.distinctCount) &&
     v.nullCount <= tableRowCount &&
-    (v.nonNullCount === undefined || v.distinctCount <= v.nonNullCount) &&
-    (v.emptyStringCount === undefined || v.emptyStringCount <= tableRowCount) &&
-    (v.whitespaceOnlyCount === undefined || v.whitespaceOnlyCount <= tableRowCount);
+    (v.nonNullCount === undefined ||
+      (isNonNegativeInteger(v.nonNullCount) && v.distinctCount <= v.nonNullCount)) &&
+    (v.emptyStringCount === undefined ||
+      (isNonNegativeInteger(v.emptyStringCount) && v.emptyStringCount <= tableRowCount)) &&
+    (v.whitespaceOnlyCount === undefined ||
+      (isNonNegativeInteger(v.whitespaceOnlyCount) && v.whitespaceOnlyCount <= tableRowCount));
   const ratiosValid =
     typeof v.nullPercentage === "number" &&
     Number.isFinite(v.nullPercentage) &&
