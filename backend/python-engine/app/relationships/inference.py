@@ -868,8 +868,8 @@ def _infer_composite_relationships(
     construction and complete-row selection then avoid repeated Pandas
     DataFrame/Series allocation inside the bounded mapping search.
     """
-    best_by_child_mapping: dict[
-        tuple[str, tuple[str, ...]], RelationshipCandidate
+    candidates_by_child_mapping: dict[
+        tuple[str, tuple[str, ...]], dict[tuple[str, tuple[str, ...]], RelationshipCandidate]
     ] = {}
 
     # Lazy caching avoids copying unrelated columns in very wide tables.
@@ -1100,24 +1100,50 @@ def _infer_composite_relationships(
                             child_columns=tuple(child_key_columns),
                         )
                         child_mapping_key = (child_table, tuple(child_key_columns))
-                        existing = best_by_child_mapping.get(child_mapping_key)
-                        if (
-                            existing is None
-                            or candidate.confidence > existing.confidence
-                            or (
-                                candidate.confidence == existing.confidence
-                                and (candidate.parent_table, candidate.parent_columns)
-                                < (existing.parent_table, existing.parent_columns)
-                            )
-                        ):
-                            best_by_child_mapping[child_mapping_key] = candidate
+                        parent_mapping_key = (parent_table, tuple(parent_key_columns))
+                        candidates = candidates_by_child_mapping.setdefault(
+                            child_mapping_key, {}
+                        )
+                        existing = candidates.get(parent_mapping_key)
+                        if existing is None or candidate.confidence > existing.confidence:
+                            candidates[parent_mapping_key] = candidate
                     if stop_search:
                         break
                 if stop_search:
                     break
 
+    results: list[RelationshipCandidate] = []
+    for child_mapping_key in sorted(candidates_by_child_mapping):
+        candidates = list(candidates_by_child_mapping[child_mapping_key].values())
+        candidates.sort(key=lambda candidate: (
+            -candidate.confidence,
+            candidate.parent_table,
+            candidate.parent_columns,
+        ))
+        ambiguous = len(candidates) > 1
+        competing_parents = [
+            {
+                "parent_table": candidate.parent_table,
+                "parent_column": candidate.parent_columns[0],
+                "parent_columns": list(candidate.parent_columns),
+                "confidence": candidate.confidence,
+            }
+            for candidate in candidates
+        ]
+        for candidate in candidates:
+            candidate.evidence["ambiguous_parent_mapping"] = ambiguous
+            candidate.evidence["competing_parent_mappings"] = (
+                competing_parents if ambiguous else []
+            )
+            if ambiguous:
+                candidate.evidence["verification_level"] = "ambiguous_inferred"
+                reasons = list(candidate.evidence.get("uncertainty_reasons", []))
+                reasons.append("multiple_parent_composite_mappings_match_same_child_columns")
+                candidate.evidence["uncertainty_reasons"] = reasons
+            results.append(candidate)
+
     return sorted(
-        best_by_child_mapping.values(),
+        results,
         key=lambda candidate: (
             candidate.child_table,
             candidate.child_columns,
