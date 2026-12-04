@@ -6,7 +6,6 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 ENV_FILE="${ENV_FILE:-.env.production}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.production.yml}"
 BACKUP_DIR="${BACKUP_DIR:-}"
-BACKUP_ROOT="${BACKUP_ROOT:-${ROOT_DIR}/backups}"
 
 cd "$ROOT_DIR"
 
@@ -81,13 +80,17 @@ if (( db_ready == 0 )); then
   exit 1
 fi
 
+# Validate both backup formats before stopping application services or deleting files.
+tar -tzf "$BACKUP_DIR/storage.tar.gz" >/dev/null
+"${compose[@]}" exec -T db sh -ec 'pg_restore --list >/dev/null' < "$BACKUP_DIR/database.dump"
+
 echo "Stopping frontend and API before destructive restore..."
 "${compose[@]}" stop frontend
 "${compose[@]}" stop api
 
 echo "Restoring PostgreSQL database from $BACKUP_DIR/database.dump..."
 "${compose[@]}" exec -T db sh -ec \
-  'pg_restore --exit-on-error --single-transaction --clean --if-exists --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  'pg_restore --exit-on-error --single-transaction --clean --if-exists --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
   < "$BACKUP_DIR/database.dump"
 
 echo "Replacing uploaded-file storage contents from $BACKUP_DIR/storage.tar.gz..."
