@@ -167,32 +167,58 @@ function isProfileFinding(value: unknown): value is ProfileFinding {
   );
 }
 
-function isColumnProfileSummary(value: unknown): value is ColumnProfileSummary {
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isColumnProfileSummary(value: unknown, tableRowCount: number): value is ColumnProfileSummary {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
+  const optionalCountsValid =
+    (v.nonNullCount === undefined || isNonNegativeInteger(v.nonNullCount)) &&
+    (v.emptyStringCount === undefined || isNonNegativeInteger(v.emptyStringCount)) &&
+    (v.whitespaceOnlyCount === undefined || isNonNegativeInteger(v.whitespaceOnlyCount));
+  const countsValid =
+    isNonNegativeInteger(v.nullCount) &&
+    isNonNegativeInteger(v.distinctCount) &&
+    v.nullCount <= tableRowCount &&
+    (v.nonNullCount === undefined || v.distinctCount <= v.nonNullCount) &&
+    (v.emptyStringCount === undefined || v.emptyStringCount <= tableRowCount) &&
+    (v.whitespaceOnlyCount === undefined || v.whitespaceOnlyCount <= tableRowCount);
+  const ratiosValid =
+    typeof v.nullPercentage === "number" &&
+    Number.isFinite(v.nullPercentage) &&
+    v.nullPercentage >= 0 &&
+    v.nullPercentage <= 100 &&
+    (v.uniquenessRatio === null ||
+      (typeof v.uniquenessRatio === "number" &&
+        Number.isFinite(v.uniquenessRatio) &&
+        v.uniquenessRatio >= 0 &&
+        v.uniquenessRatio <= 1));
   return (
     typeof v.columnName === "string" &&
+    v.columnName.length > 0 &&
     typeof v.inferredType === "string" &&
-    typeof v.nullCount === "number" &&
-    typeof v.nullPercentage === "number" &&
-    typeof v.distinctCount === "number" &&
-    (v.uniquenessRatio === null || typeof v.uniquenessRatio === "number") &&
-    (v.emptyStringCount === undefined || typeof v.emptyStringCount === "number") &&
-    (v.whitespaceOnlyCount === undefined || typeof v.whitespaceOnlyCount === "number")
+    countsValid &&
+    optionalCountsValid &&
+    ratiosValid
   );
 }
 
 function isTableProfileSummary(value: unknown): value is TableProfileSummary {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
-  return (
-    typeof v.tableName === "string" &&
-    typeof v.rowCount === "number" &&
-    typeof v.columnCount === "number" &&
-    (v.profiledRowCount === undefined || typeof v.profiledRowCount === "number") &&
-    Array.isArray(v.columns) &&
-    v.columns.every(isColumnProfileSummary)
-  );
+  if (
+    typeof v.tableName !== "string" ||
+    v.tableName.length === 0 ||
+    !isNonNegativeInteger(v.rowCount) ||
+    !isNonNegativeInteger(v.columnCount) ||
+    (v.profiledRowCount !== undefined &&
+      (!isNonNegativeInteger(v.profiledRowCount) || v.profiledRowCount > v.rowCount)) ||
+    !Array.isArray(v.columns) ||
+    v.columns.length !== v.columnCount
+  ) return false;
+  return v.columns.every((column) => isColumnProfileSummary(column, v.rowCount as number));
 }
 
 function isProfileAggregatedIssue(value: unknown): value is ProfileAggregatedIssue {
@@ -291,9 +317,10 @@ function isProfileTablesResponse(value: unknown): value is ProfileTablesResponse
     v.status === "profiled" &&
     (v.profileMode === undefined || v.profileMode === "fast" || v.profileMode === "full") &&
     (v.sampleSizePerTable === undefined || v.sampleSizePerTable === null || typeof v.sampleSizePerTable === "number") &&
-    typeof v.tableCount === "number" &&
-    typeof v.findingCount === "number" &&
+    isNonNegativeInteger(v.tableCount) &&
+    isNonNegativeInteger(v.findingCount) &&
     Array.isArray(v.tables) &&
+    v.tableCount === v.tables.length &&
     v.tables.every(isTableProfileSummary) &&
     Array.isArray(v.findings) &&
     v.findings.every(isProfileFinding) &&
