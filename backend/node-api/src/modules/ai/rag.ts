@@ -30,6 +30,28 @@ export interface RetrievalEvaluation {
 }
 
 /**
+ * Resolve persisted ordered relationship component IDs to display names.
+ * Legacy single-column rows have an empty JSON array and fall back to their
+ * singular foreign-key column ID/name. Missing component IDs remain visible
+ * as explicit placeholders instead of silently truncating the composite key.
+ */
+export function resolveOrderedColumnNames(
+  orderedIds: unknown,
+  legacyId: string,
+  legacyName: string,
+  namesById: ReadonlyMap<string, string>,
+): string[] {
+  const ids = Array.isArray(orderedIds) &&
+    orderedIds.length > 0 &&
+    orderedIds.every((id): id is string => typeof id === "string" && id.length > 0)
+    ? orderedIds
+    : [legacyId];
+  return ids.map(id => namesById.get(id) ?? (
+    id === legacyId ? legacyName : \`[missing column: \${id}]\`
+  ));
+}
+
+/**
  * Run asynchronous work with a fixed upper bound on in-flight operations.
  * Results retain input order. Once a mapper fails, no new work is scheduled;
  * already-running operations are awaited before the original error is rethrown.
