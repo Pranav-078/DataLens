@@ -103,7 +103,7 @@ jobs:
       - name: Install pinned Playwright browser runner
         run: |
           python -m pip install playwright==1.55.0
-          python -m playwright install --with-deps chromium
+          python -m playwright install chromium
       - name: Run browser UI smoke test
         run: |
           set -euo pipefail
