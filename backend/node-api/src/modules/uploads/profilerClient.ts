@@ -435,7 +435,7 @@ function isProfileRelationshipsResponse(value: unknown): value is ProfileRelatio
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return v.status === "relationships_inferred"
-    && typeof v.tableCount === "number"
+    && isNonNegativeInteger(v.tableCount)
     && Array.isArray(v.relationships)
     && v.relationships.every(isProfileRelationship);
 }
