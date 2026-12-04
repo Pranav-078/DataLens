@@ -29,6 +29,31 @@ async function loadClientPointedAt(url: string, timeoutMs = 500) {
 }
 
 const sampleTables = [{ tableName: "customers", csvContent: "id,email\n1,a@x.com\n" }];
+const sampleTableSummary = {
+  tableName: "customers",
+  rowCount: 1,
+  columnCount: 2,
+  columns: [
+    {
+      columnName: "id",
+      inferredType: "integer",
+      nullCount: 0,
+      nullPercentage: 0,
+      nonNullCount: 1,
+      distinctCount: 1,
+      uniquenessRatio: 1,
+    },
+    {
+      columnName: "email",
+      inferredType: "string",
+      nullCount: 0,
+      nullPercentage: 0,
+      nonNullCount: 1,
+      distinctCount: 1,
+      uniquenessRatio: 1,
+    },
+  ],
+};
 
 describe("profileTables — success", () => {
   it("returns the parsed findings array on a valid 200 response", async () => {
