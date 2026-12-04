@@ -195,7 +195,7 @@ def main() -> None:
 
         # Upload and profile a real browser-selected CSV file.
         page.get_by_role("link", name="Upload CSVs").click()
-        page.locator("input[type='file']").set_input_files({
+        page.locator("input[type='file']").first.set_input_files({
             "name": "customers.csv",
             "mimeType": "text/csv",
             "buffer": b"id,email\\n1,ada@example.test\\n2,grace@example.test\\n",
