@@ -232,6 +232,55 @@ def name_similarity(parent_table: str, parent_column: str, child_table: str, chi
     return SequenceMatcher(None, parent_core or parent_norm, child_core or child_norm).ratio()
 
 
+def name_similarity_at_least(
+    parent_table: str,
+    parent_column: str,
+    child_table: str,
+    child_column: str,
+    minimum_score: float,
+) -> Optional[float]:
+    """Return the exact name score only when it can meet a hard threshold.
+
+    SequenceMatcher.quick_ratio() is an upper bound on ratio(). Using it as
+    an early rejection avoids the more expensive matching-block calculation
+    for obviously unrelated names without changing any accepted score.
+    """
+    parent_norm = _normalize_token(parent_column)
+    child_norm = _normalize_token(child_column)
+    if parent_norm == child_norm:
+        return 1.0 if 1.0 >= minimum_score else None
+
+    parent_core = _identifier_name_core(parent_column)
+    child_core = _identifier_name_core(child_column)
+    if parent_core and parent_core == child_core:
+        return 0.9 if 0.9 >= minimum_score else None
+
+    parent_table_core = _identifier_name_core(parent_table.rstrip("sS"))
+    if parent_table_core and (
+        child_core == parent_table_core or parent_table_core in child_core
+    ):
+        return 0.9 if 0.9 >= minimum_score else None
+
+    if parent_core and child_core and any(
+        parent_core in group and child_core in group
+        for group in _NAME_SYNONYM_GROUPS
+    ):
+        return 0.85 if 0.85 >= minimum_score else None
+
+    if parent_core and child_core and len(parent_core) >= 4 and (
+        parent_core in child_core or child_core in parent_core
+    ):
+        return 0.7 if 0.7 >= minimum_score else None
+
+    left = parent_core or parent_norm
+    right = child_core or child_norm
+    matcher = SequenceMatcher(None, left, right)
+    if matcher.quick_ratio() < minimum_score:
+        return None
+    score = matcher.ratio()
+    return score if score >= minimum_score else None
+
+
 def type_exactness(parent_type: str, child_type: str) -> float:
     """1.0 for an exact inferred-type match, 0.6 for the specific
     int<->string case (a digit-string child column referencing an integer
@@ -875,10 +924,11 @@ def _infer_composite_relationships(
                         continue
                     if not _types_compatible(parent_type, child_profile.inferred_type):
                         continue
-                    name_score = name_similarity(
-                        parent_table, parent_column, child_table, child_column
+                    name_score = name_similarity_at_least(
+                        parent_table, parent_column, child_table, child_column,
+                        MIN_RELATIONSHIP_NAME_SIMILARITY,
                     )
-                    if name_score < MIN_RELATIONSHIP_NAME_SIMILARITY:
+                    if name_score is None:
                         continue
                     # Cache only child columns that survive cheap type/name gates.
                     source_column_data(child_table, child_column)
