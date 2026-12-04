@@ -130,3 +130,5 @@ The current CI performance budget is calibrated to the fixture: fail only when i
 - Added regression tests for negative counts, out-of-range percentages, mismatched column counts and mismatched table counts.
 - Changes were committed to audit/phase1-project-baseline in commits 656f69da91e074538a397c5f52b0c53a44757dda and 9bac8e513a173f349038fd028bda27ef74e08945.
 - Verification status: these two commits were made after workflow run 47263355931 started, so that run does not verify these changes. A latest-head run is required. Do not treat this hardening as CI-verified until then.
+- Follow-up hardening also applies the same non-negative safe-integer table-count rule to the relationship-only profiler endpoint, with tests for negative/fractional counts and a valid empty response.
+- Follow-up commits: 149e990f13e2431f82e0af8895156844f52cbe04 and e1fb1c1efdb2a075dcedea144a60dbf6e836ef41. CI verification is still pending for these changes.
