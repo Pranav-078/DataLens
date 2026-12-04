@@ -11,9 +11,9 @@
 The work resumed from the existing PR branch; no project restart or duplicate architecture was created.
 
 - The previous baseline audit is preserved in [PROJECT_AUDIT.md](PROJECT_AUDIT.md). Its historical main-branch observations are superseded by the continuation update at the top of that file.
-- Last fully green full-workflow checkpoint: commit `34a1ba3ec468021ebfb98e8b9c68ab64498b5d84`, workflow run [47261470985](https://github.com/Pranav-078/DataLens/actions/runs/47261470985). Python, Node API, React, Windows PowerShell and production Compose jobs passed on that checkpoint.
-- The current branch contains additional performance-budget and guarded restore-script changes after that green checkpoint. The latest-head CI, including the isolated restore drill, must pass before declaring the branch fully green.
-- A later benchmark run [47261735533](https://github.com/Pranav-078/DataLens/actions/runs/47261735533) failed only because the first performance budget (5x and 75 ms) was too strict for hosted-runner variance. The budget was adjusted to require both a 9.5x ratio and a 125 ms absolute increase, or a 5 MB traced-memory increase. The latest budget run is pending.
+- Last fully green full-workflow checkpoint: commit `b74319d19be7a9ce79587cae007f79121c73d807`, workflow run [47262652025](https://github.com/Pranav-078/DataLens/actions/runs/47262652025). Python, Node API, React, Windows PowerShell, production Compose, backup creation/checksum and the isolated restore-script recovery drill all passed on that checkpoint.
+- The current branch contains later UI badge and documentation changes after that green checkpoint. The latest-head run for commit `22e10d8758547539fb043fa5685f9b897d74ac00` is in progress; the restore-script drill itself has already passed on `b74319d`.
+- A later benchmark run [47261735533](https://github.com/Pranav-078/DataLens/actions/runs/47261735533) failed only because the first performance budget (5x and 75 ms) was too strict for hosted-runner variance. The budget was adjusted to require both a 9.0x ratio and a 125 ms absolute increase, or a 5 MB traced-memory increase. The latest-head run is pending.
 
 ## Implemented
 
@@ -63,11 +63,11 @@ Measured CI results vary with hosted-runner load on the same 1,107-row, 7-table,
 | Run | Main median | Candidate median | Ratio | Absolute increase |
 |---|---:|---:|---:|---:|
 | Earlier optimized run | ~9.7 ms | ~70 ms | ~7.3x | ~60 ms |
-| Later noisy run | 18.725 ms | 164.374 ms | 8.78x | 145.649 ms |
+| Latest green run | 14.234 ms | 107.790 ms | 7.57x | 93.556 ms |
 
 The later run's Python-traced memory increase was approximately 1.63 MB. Traced memory may exclude native NumPy/Pandas allocations. These are small-fixture measurements, not large-dataset or production-capacity results.
 
-The current CI performance budget is calibrated to the fixture: fail only when inference exceeds both 9.5x and +125 ms, or when Python-traced peak memory increases by more than 5 MB. See [relationship accuracy and performance methodology](docs/relationship-accuracy.md).
+The current CI performance budget is calibrated to the fixture: fail only when inference exceeds both 9.0x and +125 ms, or when Python-traced peak memory increases by more than 5 MB. The latest green run's Python-traced memory increase was 1,626,993 bytes. See [relationship accuracy and performance methodology](docs/relationship-accuracy.md).
 
 ### AI / RAG
 
@@ -83,7 +83,7 @@ The current CI performance budget is calibrated to the fixture: fail only when i
 - The Windows CI job passed clean Windows Node API install/build/test/lint, Prisma generation, frontend install/build, Python dependency installation and Python tests on workflow run [47261470985](https://github.com/Pranav-078/DataLens/actions/runs/47261470985).
 - Production Compose validation, image builds, auth/project-isolation checks, real Node → Python → PostgreSQL upload smoke test and coordinated backup/checksum smoke test passed on that checkpoint.
 - Added `scripts/restore-production.sh` with explicit destructive confirmation, checksum and archive preflight, database restore, storage-volume replacement and least-privilege grant reapplication.
-- The latest CI workflow now calls this restore script against a separate Compose project and checks recovered users/projects/versions/tables/relationships, storage files, readiness and login. This new restore-script drill is **pending latest-head CI**.
+- The isolated Compose recovery drill passed on workflow [47262652025](https://github.com/Pranav-078/DataLens/actions/runs/47262652025). It verified restored users, projects, dataset versions, tables, relationships, uploaded storage files, API readiness and login. Off-host restore on the eventual hosting provider remains unverified.
 - Actual target-host TLS, firewall, secrets, monitoring and off-host backup media remain infrastructure/operator tasks.
 
 ## Current verification state
@@ -97,8 +97,8 @@ The current CI performance budget is calibrated to the fixture: fail only when i
 | Composite labelled fixture metrics | Passed; synthetic fixture only |
 | PostgreSQL migration and production Compose smoke | Passed on last fully green checkpoint |
 | Backup creation and checksum verification | Passed on last fully green checkpoint |
-| New guarded restore script in isolated Compose | Pending latest-head CI |
-| Performance regression budget | Adjusted after an overly strict threshold; latest-head run pending |
+| Guarded restore script in isolated Compose | Passed on run 47262652025; off-host restore not verified |
+| Performance regression budget | Passed on run 47262652025; latest-head UI/docs run pending |
 | Browser-driven frontend end-to-end flows | Not verified |
 | Large/wide/high-cardinality benchmarks | Not verified |
 | Independent real-world relationship ground truth | Not verified |
