@@ -364,7 +364,7 @@ async function prepareAssistantTurn(projectId: string, sessionId: string, questi
 }
 
 
-async function runAgentTool(tool: string, projectId: string, versionId?: string) {
+export async function runAgentTool(tool: string, projectId: string, versionId?: string) {
   if (!versionId) return { message: "No dataset version is selected." };
   const version = await prisma.datasetVersion.findFirst({ where: { id: versionId, projectId }, select: { id: true } });
   if (!version) return { message: "The selected dataset version does not belong to this project." };
