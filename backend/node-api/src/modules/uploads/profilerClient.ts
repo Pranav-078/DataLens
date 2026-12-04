@@ -199,7 +199,6 @@ function isColumnProfileSummary(value: unknown, tableRowCount: number): value is
     v.columnName.length > 0 &&
     typeof v.inferredType === "string" &&
     countsValid &&
-    optionalCountsValid &&
     ratiosValid
   );
 }
