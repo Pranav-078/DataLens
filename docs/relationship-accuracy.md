@@ -141,6 +141,10 @@ be evaluated against reviewed real-world ground truth before making broad
 accuracy claims. Composite candidates remain advisory; confirming a
 relationship does not create a database constraint.
 
+## Multi-scale synthetic benchmarks
+
+`evaluation/relationship_scalability.py` generates deterministic related CSV pairs for small (1,000 rows), medium (5,000), large (20,000) and wide (1,000 rows with 40 decoy columns per table) cases. Each case includes an ordered two-column parent key, one-percent orphan tuples, one-percent partial-null tuples and high-cardinality decoy columns. CI records CSV load, profiling, inference and total time, Python-traced peak memory, inferred candidate counts and exact composite/orphan checks. It is one measured pass per case, not a stable production benchmark; Python tracemalloc may exclude native NumPy/Pandas allocations.
+
 ## CI performance regression budget
 
 CI benchmarks the main branch and feature branch on the same checked-in 1,107-row fixture and runner. It fails relationship inference only when both the relative slowdown exceeds **9.0x** and the absolute increase exceeds **125 ms**. It also fails if Python-traced peak memory increases by more than **5 MB**. This catches the earlier approximately 10x / 127 ms regression without treating a ratio-only change on a very small baseline as a production capacity failure. The thresholds are calibrated to this fixture; they are not production capacity targets. Python-traced memory is not process RSS and may exclude native NumPy/Pandas buffers.
