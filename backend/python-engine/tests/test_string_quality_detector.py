@@ -50,7 +50,10 @@ def test_string_quality_preserves_empty_whitespace_encoding_and_casing_findings(
 
     casing = by_type["casing_inconsistency"][0]
     assert casing.row_reference == {"row_indices": [0, 1, 2]}
-    assert casing.observed_value == [" Alice ", "Alice", "alice"]
+    # Issue.observed_value is intentionally string-sanitized by _safe_value;
+    # the structured variant list remains available in details for consumers.
+    assert casing.observed_value == "[' Alice ', 'Alice', 'alice']"
+    assert casing.details["variants"] == [" Alice ", "Alice", "alice"]
     assert casing.details["normalized_value"] == "alice"
 
 
