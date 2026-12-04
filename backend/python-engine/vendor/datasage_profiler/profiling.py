@@ -14,7 +14,7 @@ from .utils import infer_type_from_values, name_matches
 def build_dataset_profile(table: str, frame: pd.DataFrame, config: ProfilerConfig) -> DatasetProfile:
     columns: List[ColumnProfile] = []
     null_tokens = frozenset(
-        token.strip().casefold()
+        token.casefold()
         for token in config.missing_tokens
         if token != ""
     )
