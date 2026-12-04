@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "../../db/prisma.js";
 import { config } from "../../config.js";
 import { embedText, extractPdfText, generateText, generateTextStream } from "./gemini.js";
-import { applyRerankOrder, CitationMarkerSanitizer, mapWithConcurrency, reciprocalRankFusion, sanitizeCitationMarkers, splitTextIntoChunks, type RankedChunk } from "./rag.js";
+import { applyRerankOrder, CitationMarkerSanitizer, mapWithConcurrency, reciprocalRankFusion, resolveOrderedColumnNames, sanitizeCitationMarkers, splitTextIntoChunks, type RankedChunk } from "./rag.js";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 export const documentUploadMiddleware = upload.single("file");
@@ -394,13 +394,67 @@ async function runAgentTool(tool: string, projectId: string, versionId?: string)
       prisma.inferredRelationship.findMany({
         where, take: 50,
         select: {
-          confidence: true, confidenceBand: true, orphanCount: true, orphanPercentage: true,
-          parentTable: { select: { tableName: true } }, parentColumn: { select: { columnName: true } },
-          childTable: { select: { tableName: true } }, childColumn: { select: { columnName: true } },
+          parentColumnId: true, childColumnId: true,
+          parentColumnIds: true, childColumnIds: true,
+          confidence: true, confidenceBand: true, status: true,
+          orphanCount: true, orphanPercentage: true, evidence: true,
+          parentTable: { select: { tableName: true } },
+          parentColumn: { select: { columnName: true } },
+          childTable: { select: { tableName: true } },
+          childColumn: { select: { columnName: true } },
         },
       }),
     ]);
-    return { tool, totalCount, returnedCount: relationships.length, truncated: totalCount > relationships.length, relationships };
+    const componentIds = Array.from(new Set(relationships.flatMap(relationship => {
+      const parentIds = Array.isArray(relationship.parentColumnIds)
+        ? relationship.parentColumnIds.filter((id): id is string => typeof id === "string")
+        : [];
+      const childIds = Array.isArray(relationship.childColumnIds)
+        ? relationship.childColumnIds.filter((id): id is string => typeof id === "string")
+        : [];
+      return [
+        relationship.parentColumnId,
+        relationship.childColumnId,
+        ...parentIds,
+        ...childIds,
+      ];
+    })));
+    const columns = componentIds.length
+      ? await prisma.datasetColumn.findMany({
+          where: { id: { in: componentIds } },
+          select: { id: true, columnName: true },
+        })
+      : [];
+    const namesById = new Map(columns.map(column => [column.id, column.columnName]));
+    const resolvedRelationships = relationships.map(relationship => ({
+      parentTable: relationship.parentTable.tableName,
+      parentColumns: resolveOrderedColumnNames(
+        relationship.parentColumnIds,
+        relationship.parentColumnId,
+        relationship.parentColumn.columnName,
+        namesById,
+      ),
+      childTable: relationship.childTable.tableName,
+      childColumns: resolveOrderedColumnNames(
+        relationship.childColumnIds,
+        relationship.childColumnId,
+        relationship.childColumn.columnName,
+        namesById,
+      ),
+      confidence: Number(relationship.confidence),
+      confidenceBand: relationship.confidenceBand,
+      status: relationship.status,
+      orphanCount: relationship.orphanCount,
+      orphanPercentage: Number(relationship.orphanPercentage),
+      evidence: relationship.evidence,
+    }));
+    return {
+      tool,
+      totalCount,
+      returnedCount: resolvedRelationships.length,
+      truncated: totalCount > resolvedRelationships.length,
+      relationships: resolvedRelationships,
+    };
   }
   if (tool === "quality_score") {
     return { tool, score: await prisma.qualityScore.findUnique({ where: { versionId } }) };
