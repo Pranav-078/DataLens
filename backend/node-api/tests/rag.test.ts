@@ -6,6 +6,7 @@ import {
   evaluateRetrieval,
   sanitizeCitationMarkers,
   reciprocalRankFusion,
+  resolveOrderedColumnNames,
   splitTextIntoChunks,
   type RankedChunk,
 } from "../src/modules/ai/rag.js";
@@ -148,3 +149,31 @@ describe("retrieval evaluation", () => {
     expect(metrics.ndcgAtK).toBe(0);
   });
 });
+
+describe("ordered relationship component resolution", () => {
+  it("preserves composite component order when resolving column IDs", () => {
+    const names = new Map([
+      ["column-region", "region_code"],
+      ["column-period", "period_code"],
+    ]);
+    expect(resolveOrderedColumnNames(
+      ["column-period", "column-region"],
+      "column-period",
+      "period_code",
+      names,
+    )).toEqual(["period_code", "region_code"]);
+  });
+
+  it("falls back to legacy singular columns and exposes missing component IDs", () => {
+    const names = new Map([["legacy-column", "customer_id"]]);
+    expect(resolveOrderedColumnNames([], "legacy-column", "customer_id", names))
+      .toEqual(["customer_id"]);
+    expect(resolveOrderedColumnNames(
+      ["legacy-column", "missing-column"],
+      "legacy-column",
+      "customer_id",
+      names,
+    )).toEqual(["customer_id", "[missing column: missing-column]"]);
+  });
+});
+
