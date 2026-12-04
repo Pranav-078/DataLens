@@ -1080,3 +1080,40 @@ class TestCompositeForeignKeyInference:
         assert relationship.evidence["unmatched_child_rows"] == 1
         assert relationship.orphan_examples == ["R9 | P9"]
 
+    def test_marks_competing_composite_parent_tables_as_ambiguous(self):
+        parent_values = {
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        }
+        first_parent = pd.DataFrame(parent_values)
+        second_parent = pd.DataFrame(parent_values)
+        child = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        tables = {
+            "region_periods": first_parent,
+            "region_periods_backup": second_parent,
+            "sales": child,
+        }
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        candidates = [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+            and relationship.child_table == "sales"
+        ]
+
+        assert {item.parent_table for item in candidates} == {
+            "region_periods", "region_periods_backup"
+        }
+        assert all(
+            item.evidence["verification_level"] == "ambiguous_inferred"
+            and item.evidence["ambiguous_parent_mapping"] is True
+            and len(item.evidence["competing_parent_mappings"]) == 2
+            and "multiple_parent_composite_mappings_match_same_child_columns"
+            in item.evidence["uncertainty_reasons"]
+            for item in candidates
+        )
+
