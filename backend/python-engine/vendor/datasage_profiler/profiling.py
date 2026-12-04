@@ -8,44 +8,35 @@ import pandas as pd
 
 from .config import ProfilerConfig
 from .models import ColumnProfile, DatasetProfile
-from .utils import infer_type_from_values, is_null_value, name_matches
-
-
-def _is_empty_string(value: object) -> bool:
-    """An empty CSV field is exactly the empty string, not whitespace."""
-    return isinstance(value, str) and value == ""
-
-
-def _is_whitespace_only(value: object) -> bool:
-    """Whitespace-only values are distinct from both null tokens and empty fields."""
-    return isinstance(value, str) and value != "" and value.strip() == ""
+from .utils import infer_type_from_values, name_matches
 
 
 def build_dataset_profile(table: str, frame: pd.DataFrame, config: ProfilerConfig) -> DatasetProfile:
     columns: List[ColumnProfile] = []
+    null_tokens = frozenset(
+        token.strip().casefold()
+        for token in config.missing_tokens
+        if token != ""
+    )
     for name in frame.columns:
         series = frame[name]
-        # Materialize the pandas column once; the old implementation called
-        # series.tolist() separately for each statistic, allocating several
-        # full-size Python lists per column on large uploads.
-        values = series.tolist()
-        null_count = 0
-        empty_count = 0
-        whitespace_only_count = 0
-        non_null_values = []
-        for value in values:
-            is_null = is_null_value(value, config.missing_tokens)
-            is_empty = _is_empty_string(value)
-            is_whitespace_only = _is_whitespace_only(value)
-            if is_null:
-                null_count += 1
-            if is_empty:
-                empty_count += 1
-            if is_whitespace_only:
-                whitespace_only_count += 1
-            if not is_null and not is_empty and not is_whitespace_only:
-                non_null_values.append(value)
-        unique_count = len({str(value) for value in non_null_values})
+        # CSV columns are usually strings. Normalize null/empty/whitespace
+        # masks with pandas string operations instead of a Python loop over
+        # every cell; keep the original values for type inference.
+        string_values = series.astype("string")
+        normalized = string_values.str.strip().str.casefold()
+        null_mask = (series.isna() | normalized.isin(null_tokens)).fillna(False)
+        empty_mask = (string_values.eq("") & string_values.notna()).fillna(False)
+        whitespace_mask = (
+            string_values.notna() & ~empty_mask & normalized.eq("")
+        ).fillna(False)
+        valid_mask = ~(null_mask | empty_mask | whitespace_mask)
+
+        non_null_values = series[valid_mask].tolist()
+        unique_count = int(string_values[valid_mask].nunique(dropna=False))
+        null_count = int(null_mask.sum())
+        empty_count = int(empty_mask.sum())
+        whitespace_only_count = int(whitespace_mask.sum())
         columns.append(
             ColumnProfile(
                 name=str(name),
