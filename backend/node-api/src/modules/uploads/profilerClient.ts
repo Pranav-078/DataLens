@@ -42,8 +42,11 @@ export interface ColumnProfileSummary {
   inferredType: string;
   nullCount: number;
   nullPercentage: number;
+  nonNullCount?: number;
   distinctCount: number;
   uniquenessRatio: number | null;
+  emptyStringCount?: number;
+  whitespaceOnlyCount?: number;
 }
 
 export interface TableProfileSummary {
@@ -67,6 +70,9 @@ export interface ProfileRelationship {
   parent_column: string;
   child_table: string;
   child_column: string;
+  /** Ordered key mapping; absent on older profiler responses. */
+  parent_columns?: string[];
+  child_columns?: string[];
   confidence: number;
   confidence_band: string;
   status: string;
@@ -94,6 +100,34 @@ export interface ProfileAggregatedIssue {
   estimated?: boolean;
 }
 
+export interface PrimaryKeyCandidate {
+  table_name: string;
+  column_name: string;
+  candidate_status: string;
+  is_primary_key_candidate: boolean;
+  is_reference_key_candidate: boolean;
+  is_small_lookup_candidate: boolean;
+  review_notes: string[];
+  confidence: number;
+  confidence_semantics: string;
+  inferred_type: string;
+  row_count: number;
+  non_missing_count: number;
+  distinct_count: number;
+  uniqueness_ratio: number;
+  null_count: number;
+  empty_string_count: number;
+  whitespace_only_count: number;
+  missing_count: number;
+  missing_percentage: number;
+  duplicate_key_values_count: number;
+  duplicate_rows_count: number;
+  rejection_reasons: string[];
+  statistics_source: string;
+  type_inference_source: string;
+  profile_mode: "fast" | "full";
+}
+
 export interface ProfileTablesResponse {
   status: "profiled";
   profileMode?: "fast" | "full";
@@ -106,12 +140,16 @@ export interface ProfileTablesResponse {
   /** Compact, exact full-dataset issue groups. Optional for old test fixtures/clients. */
   aggregatedIssues?: ProfileAggregatedIssue[];
   relationships: ProfileRelationship[];
+  manyToManyRelationships?: Array<Record<string, unknown>>;
+  primaryKeyCandidates?: PrimaryKeyCandidate[];
 }
 
 export interface ProfileRelationshipsResponse {
   status: "relationships_inferred";
   tableCount: number;
   relationships: ProfileRelationship[];
+  manyToManyRelationships?: Array<Record<string, unknown>>;
+  primaryKeyCandidates?: PrimaryKeyCandidate[];
 }
 
 function isProfileFinding(value: unknown): value is ProfileFinding {
@@ -129,30 +167,56 @@ function isProfileFinding(value: unknown): value is ProfileFinding {
   );
 }
 
-function isColumnProfileSummary(value: unknown): value is ColumnProfileSummary {
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isColumnProfileSummary(value: unknown, tableRowCount: number): value is ColumnProfileSummary {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
+  const countsValid =
+    isNonNegativeInteger(v.nullCount) &&
+    isNonNegativeInteger(v.distinctCount) &&
+    v.nullCount <= tableRowCount &&
+    (v.nonNullCount === undefined ||
+      (isNonNegativeInteger(v.nonNullCount) && v.distinctCount <= v.nonNullCount)) &&
+    (v.emptyStringCount === undefined ||
+      (isNonNegativeInteger(v.emptyStringCount) && v.emptyStringCount <= tableRowCount)) &&
+    (v.whitespaceOnlyCount === undefined ||
+      (isNonNegativeInteger(v.whitespaceOnlyCount) && v.whitespaceOnlyCount <= tableRowCount));
+  const ratiosValid =
+    typeof v.nullPercentage === "number" &&
+    Number.isFinite(v.nullPercentage) &&
+    v.nullPercentage >= 0 &&
+    v.nullPercentage <= 100 &&
+    (v.uniquenessRatio === null ||
+      (typeof v.uniquenessRatio === "number" &&
+        Number.isFinite(v.uniquenessRatio) &&
+        v.uniquenessRatio >= 0 &&
+        v.uniquenessRatio <= 1));
   return (
     typeof v.columnName === "string" &&
+    v.columnName.length > 0 &&
     typeof v.inferredType === "string" &&
-    typeof v.nullCount === "number" &&
-    typeof v.nullPercentage === "number" &&
-    typeof v.distinctCount === "number" &&
-    (v.uniquenessRatio === null || typeof v.uniquenessRatio === "number")
+    countsValid &&
+    ratiosValid
   );
 }
 
 function isTableProfileSummary(value: unknown): value is TableProfileSummary {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
-  return (
-    typeof v.tableName === "string" &&
-    typeof v.rowCount === "number" &&
-    typeof v.columnCount === "number" &&
-    (v.profiledRowCount === undefined || typeof v.profiledRowCount === "number") &&
-    Array.isArray(v.columns) &&
-    v.columns.every(isColumnProfileSummary)
-  );
+  if (
+    typeof v.tableName !== "string" ||
+    v.tableName.length === 0 ||
+    !isNonNegativeInteger(v.rowCount) ||
+    !isNonNegativeInteger(v.columnCount) ||
+    (v.profiledRowCount !== undefined &&
+      (!isNonNegativeInteger(v.profiledRowCount) || v.profiledRowCount > v.rowCount)) ||
+    !Array.isArray(v.columns) ||
+    v.columns.length !== v.columnCount
+  ) return false;
+  return v.columns.every((column) => isColumnProfileSummary(column, v.rowCount as number));
 }
 
 function isProfileAggregatedIssue(value: unknown): value is ProfileAggregatedIssue {
@@ -167,8 +231,16 @@ function isProfileAggregatedIssue(value: unknown): value is ProfileAggregatedIss
     typeof v.title === "string" &&
     typeof v.description === "string" &&
     typeof v.affectedRows === "number" &&
+    Number.isFinite(v.affectedRows) &&
+    v.affectedRows >= 0 &&
     typeof v.totalRows === "number" &&
+    Number.isFinite(v.totalRows) &&
+    v.totalRows >= 0 &&
+    v.affectedRows <= v.totalRows &&
     typeof v.affectedPercentage === "number" &&
+    Number.isFinite(v.affectedPercentage) &&
+    v.affectedPercentage >= 0 &&
+    v.affectedPercentage <= 100 &&
     Array.isArray(v.examples) &&
     v.examples.every((example) => typeof example === "string") &&
     typeof v.evidence === "object" &&
@@ -181,21 +253,58 @@ function isProfileAggregatedIssue(value: unknown): value is ProfileAggregatedIss
 function isProfileRelationship(value: unknown): value is ProfileRelationship {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
+  const parentColumns = v.parent_columns;
+  const childColumns = v.child_columns;
+  const hasOrderedColumns = parentColumns !== undefined || childColumns !== undefined;
+  const orderedColumnsValid = !hasOrderedColumns || (
+    Array.isArray(parentColumns) &&
+    Array.isArray(childColumns) &&
+    parentColumns.length >= 1 &&
+    parentColumns.length <= 3 &&
+    parentColumns.length === childColumns.length &&
+    parentColumns.every((column) => typeof column === "string" && column.length > 0) &&
+    childColumns.every((column) => typeof column === "string" && column.length > 0) &&
+    new Set(parentColumns).size === parentColumns.length &&
+    new Set(childColumns).size === childColumns.length &&
+    parentColumns[0] === v.parent_column &&
+    childColumns[0] === v.child_column
+  );
+  const evidence = typeof v.evidence === "object" && v.evidence !== null
+    ? v.evidence as Record<string, unknown>
+    : null;
+  const isComposite = evidence?.relationship_type === "composite_foreign_key";
   return (
     typeof v.parent_table === "string" &&
+    v.parent_table.length > 0 &&
     typeof v.parent_column === "string" &&
+    v.parent_column.length > 0 &&
     typeof v.child_table === "string" &&
+    v.child_table.length > 0 &&
     typeof v.child_column === "string" &&
+    v.child_column.length > 0 &&
+    orderedColumnsValid &&
+    (!isComposite || (Array.isArray(parentColumns) && parentColumns.length >= 2)) &&
+    (isComposite || !hasOrderedColumns || (Array.isArray(parentColumns) && parentColumns.length === 1)) &&
     typeof v.confidence === "number" &&
+    Number.isFinite(v.confidence) &&
+    v.confidence >= 0 &&
+    v.confidence <= 1 &&
     typeof v.confidence_band === "string" &&
     typeof v.status === "string" &&
     typeof v.value_overlap === "number" &&
+    Number.isFinite(v.value_overlap) &&
+    v.value_overlap >= 0 &&
+    v.value_overlap <= 1 &&
     typeof v.orphan_count === "number" &&
+    Number.isInteger(v.orphan_count) &&
+    v.orphan_count >= 0 &&
     typeof v.orphan_percentage === "number" &&
+    Number.isFinite(v.orphan_percentage) &&
+    v.orphan_percentage >= 0 &&
+    v.orphan_percentage <= 100 &&
     Array.isArray(v.orphan_examples) &&
     v.orphan_examples.every((ex) => typeof ex === "string") &&
-    typeof v.evidence === "object" &&
-    v.evidence !== null
+    evidence !== null
   );
 }
 
@@ -206,9 +315,10 @@ function isProfileTablesResponse(value: unknown): value is ProfileTablesResponse
     v.status === "profiled" &&
     (v.profileMode === undefined || v.profileMode === "fast" || v.profileMode === "full") &&
     (v.sampleSizePerTable === undefined || v.sampleSizePerTable === null || typeof v.sampleSizePerTable === "number") &&
-    typeof v.tableCount === "number" &&
-    typeof v.findingCount === "number" &&
+    isNonNegativeInteger(v.tableCount) &&
+    isNonNegativeInteger(v.findingCount) &&
     Array.isArray(v.tables) &&
+    v.tableCount === v.tables.length &&
     v.tables.every(isTableProfileSummary) &&
     Array.isArray(v.findings) &&
     v.findings.every(isProfileFinding) &&
@@ -234,54 +344,61 @@ async function postToProfiler<T>(path: string, requestBody: unknown, isValidResp
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), config.PROFILER_TIMEOUT_MS);
 
-  let response: Response;
   try {
-    response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(requestBody),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
-      throw Errors.profilerTimeout(config.PROFILER_TIMEOUT_MS, err);
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        throw Errors.profilerTimeout(config.PROFILER_TIMEOUT_MS, err);
+      }
+      // Connection refused, DNS failure, ECONNRESET, etc. — the service is
+      // simply not reachable, distinct from it being reachable but slow.
+      throw Errors.profilerUnavailable(err);
     }
-    // Connection refused, DNS failure, ECONNRESET, etc. — the service is
-    // simply not reachable, distinct from it being reachable but slow.
-    throw Errors.profilerUnavailable(err);
+
+    if (response.status === 501) {
+      throw Errors.profilerNotImplemented();
+    }
+
+    if (response.status >= 500) {
+      throw Errors.profilerError(response.status);
+    }
+
+    if (!response.ok) {
+      // A 4xx from our own Python service means WE sent it something it
+      // rejected — a bug on our side, but still not something to blame on
+      // "the profiler is down". Treated as a bad-response case rather than
+      // inventing a sixth category for it.
+      throw Errors.profilerBadResponse(`upstream returned ${response.status}`);
+    }
+
+    let body: unknown;
+    try {
+      // Keep the abort timer active while consuming the response body too.
+      // fetch() resolves at headers; response.json() can still stall.
+      body = await response.json();
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        throw Errors.profilerTimeout(config.PROFILER_TIMEOUT_MS, err);
+      }
+      throw Errors.profilerBadResponse("response body was not valid JSON", err);
+    }
+
+    if (!isValidResponse(body)) {
+      logger.warn({ body, path }, "Profiler returned a 2xx with an unexpected shape");
+      throw Errors.profilerBadResponse("response did not match the expected contract");
+    }
+
+    return body;
   } finally {
     clearTimeout(timeout);
   }
-
-  if (response.status === 501) {
-    throw Errors.profilerNotImplemented();
-  }
-
-  if (response.status >= 500) {
-    throw Errors.profilerError(response.status);
-  }
-
-  if (!response.ok) {
-    // A 4xx from our own Python service means WE sent it something it
-    // rejected — a bug on our side, but still not something to blame on
-    // "the profiler is down". Treated as a bad-response case rather than
-    // inventing a sixth category for it.
-    throw Errors.profilerBadResponse(`upstream returned ${response.status}`);
-  }
-
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch (err) {
-    throw Errors.profilerBadResponse("response body was not valid JSON", err);
-  }
-
-  if (!isValidResponse(body)) {
-    logger.warn({ body, path }, "Profiler returned a 2xx with an unexpected shape");
-    throw Errors.profilerBadResponse("response did not match the expected contract");
-  }
-
-  return body;
 }
 
 /**
@@ -316,7 +433,7 @@ function isProfileRelationshipsResponse(value: unknown): value is ProfileRelatio
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return v.status === "relationships_inferred"
-    && typeof v.tableCount === "number"
+    && isNonNegativeInteger(v.tableCount)
     && Array.isArray(v.relationships)
     && v.relationships.every(isProfileRelationship);
 }

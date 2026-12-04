@@ -14,11 +14,15 @@ use the checked-in ground-truth regression tests for correctness validation.
 from __future__ import annotations
 
 import argparse
+import cProfile
+import io
 import json
 import platform
+import pstats
 import statistics
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +33,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 PYTHON_ENGINE_ROOT = REPOSITORY_ROOT / "backend" / "python-engine"
 sys.path.insert(0, str(PYTHON_ENGINE_ROOT))
 
-from app.relationships.inference import infer_relationships  # noqa: E402
+from app.relationships.inference import infer_many_to_many_relationships, infer_relationships  # noqa: E402
 from datasage_profiler.engine import DataProfiler  # noqa: E402
 
 
@@ -61,7 +65,12 @@ def run_once(tables: dict[str, pd.DataFrame]) -> dict[str, Any]:
 
     relationship_started = time.perf_counter()
     relationships = infer_relationships(tables, profiles.tables)
-    relationship_ms = (time.perf_counter() - relationship_started) * 1000
+    relationship_inference_ms = (time.perf_counter() - relationship_started) * 1000
+
+    many_to_many_started = time.perf_counter()
+    many_to_many = infer_many_to_many_relationships(tables, relationships)
+    many_to_many_detection_ms = (time.perf_counter() - many_to_many_started) * 1000
+    relationship_ms = relationship_inference_ms + many_to_many_detection_ms
 
     relationship_rows = []
     for item in relationships:
@@ -82,10 +91,14 @@ def run_once(tables: dict[str, pd.DataFrame]) -> dict[str, Any]:
 
     return {
         "profile_ms": round(profile_ms, 3),
-        "relationship_inference_ms": round(relationship_ms, 3),
+        "relationship_inference_ms": round(relationship_inference_ms, 3),
+        "many_to_many_detection_ms": round(many_to_many_detection_ms, 3),
+        "relationship_analysis_ms": round(relationship_ms, 3),
         "profile_and_inference_ms": round(profile_ms + relationship_ms, 3),
         "relationship_count": len(relationships),
         "relationships": relationship_rows,
+        "many_to_many_count": len(many_to_many),
+        "many_to_many_relationships": many_to_many,
     }
 
 
@@ -106,11 +119,17 @@ def build_report(
     runs = [run_once(tables) for _ in range(repeat)]
     profile_times = [run["profile_ms"] for run in runs]
     inference_times = [run["relationship_inference_ms"] for run in runs]
+    many_to_many_times = [run["many_to_many_detection_ms"] for run in runs]
+    analysis_times = [run["relationship_analysis_ms"] for run in runs]
     combined_times = [run["profile_and_inference_ms"] for run in runs]
 
     rows_by_table = {name: len(frame) for name, frame in tables.items()}
     columns_by_table = {name: len(frame.columns) for name, frame in tables.items()}
 
+    tracemalloc.start()
+    run_once(tables)
+    current_bytes, peak_bytes = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
     return {
         "benchmark": "DataLens profiling and relationship inference",
         "dataset_directory": str(dataset_dir.resolve()),
@@ -130,12 +149,24 @@ def build_report(
             "repeat": repeat,
             "warmup_runs_excluded": warmup,
         },
+        "memory": {
+            "python_traced_current_bytes": current_bytes,
+            "python_traced_peak_bytes": peak_bytes,
+            "measurement_scope": (
+                "Python-traced allocations only; this is not process RSS and may not "
+                "include all native NumPy/Pandas buffers."
+            ),
+        },
         "timings_ms": {
             "csv_load_once": round(load_ms, 3),
             "profiling_median": median(profile_times),
             "profiling_samples": profile_times,
             "relationship_inference_median": median(inference_times),
             "relationship_inference_samples": inference_times,
+            "many_to_many_detection_median": median(many_to_many_times),
+            "many_to_many_detection_samples": many_to_many_times,
+            "relationship_analysis_median": median(analysis_times),
+            "relationship_analysis_samples": analysis_times,
             "profile_plus_inference_median": median(combined_times),
             "profile_plus_inference_samples": combined_times,
         },
@@ -145,6 +176,12 @@ def build_report(
             "deterministic_relationship_output": all(
                 run["relationships"] == runs[0]["relationships"] for run in runs[1:]
             ),
+            "many_to_many_count": runs[-1]["many_to_many_count"],
+            "many_to_many_relationships": runs[-1]["many_to_many_relationships"],
+            "deterministic_many_to_many_output": all(
+                run["many_to_many_relationships"] == runs[0]["many_to_many_relationships"]
+                for run in runs[1:]
+            ),
         },
         "accuracy_note": (
             "Timing only for arbitrary datasets. Relationship precision/recall "
@@ -152,6 +189,20 @@ def build_report(
             "validated by tests/test_relationships_fixture_accuracy.py."
         ),
     }
+
+
+def profile_relationship_inference(tables: dict[str, pd.DataFrame]) -> None:
+    """Print the top cumulative-time functions for one unmeasured inference run."""
+    profiles = DataProfiler().profile(tables)
+    profiler = cProfile.Profile()
+    profiler.enable()
+    infer_relationships(tables, profiles.tables)
+    profiler.disable()
+
+    stream = io.StringIO()
+    pstats.Stats(profiler, stream=stream).strip_dirs().sort_stats("cumulative").print_stats(25)
+    print("Relationship inference cProfile (top 25 cumulative functions):")
+    print(stream.getvalue())
 
 
 def main() -> int:
@@ -180,6 +231,11 @@ def main() -> int:
         default=None,
         help="Optional path to write the JSON report",
     )
+    parser.add_argument(
+        "--profile-inference",
+        action="store_true",
+        help="Print cProfile top functions for one separate, unmeasured inference run",
+    )
     args = parser.parse_args()
 
     if args.repeat < 1:
@@ -189,6 +245,8 @@ def main() -> int:
 
     tables, load_ms = load_tables(args.dataset_dir)
     report = build_report(args.dataset_dir, tables, load_ms, args.repeat, args.warmup)
+    if args.profile_inference:
+        profile_relationship_inference(tables)
     rendered = json.dumps(report, indent=2)
 
     if args.output is not None:

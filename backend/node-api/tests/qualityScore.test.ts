@@ -128,6 +128,17 @@ describe("computeQualityScore — per-dimension degradation", () => {
     // weighted avg = (10*100 + 50*10) / 110 = (1000+500)/110 = 13.636...
     expect(result.validity).toBeCloseTo(100 - 1500 / 110, 1);
   });
+
+  it("rejects non-finite or out-of-range issue percentages instead of inflating the score", () => {
+    expect(() => computeQualityScore(
+      [issue({ affectedPercentage: 150 })],
+      []
+    )).toThrow(RangeError);
+    expect(() => computeQualityScore(
+      [issue({ affectedPercentage: Number.NaN })],
+      []
+    )).toThrow(RangeError);
+  });
 });
 
 describe("computeQualityScore — referential integrity", () => {
@@ -143,6 +154,72 @@ describe("computeQualityScore — referential integrity", () => {
       [relationship({ orphan_percentage: 0 }), relationship({ orphan_percentage: 20 })]
     );
     expect(result.referentialIntegrity).toBe(90); // mean(100, 80) = 90
+  });
+
+  it("excludes invalid orphan percentages from referential-integrity scoring", () => {
+    const result = computeQualityScore([], [
+      relationship({ orphan_percentage: -1 }),
+      relationship({ orphan_percentage: 10 }),
+    ]);
+    expect(result.referentialIntegrity).toBe(90);
+    const breakdown = result.calculationBreakdown as any;
+    expect(breakdown.dimensions.referentialIntegrity.relationshipCount).toBe(1);
+    expect(breakdown.dimensions.referentialIntegrity.excludedRelationshipCount).toBe(1);
+    expect(breakdown.dimensions.referentialIntegrity.excludedRelationships[0].reason)
+      .toBe("invalid_orphan_percentage");
+  });
+
+  it("excludes rejected candidates from referential integrity scoring", () => {
+    const result = computeQualityScore([], [
+      relationship({ status: "rejected", orphan_percentage: 95 }),
+      relationship({ status: "confirmed", orphan_percentage: 10 }),
+    ]);
+    expect(result.referentialIntegrity).toBe(90);
+    const breakdown = result.calculationBreakdown as any;
+    expect(breakdown.dimensions.referentialIntegrity.contributingRelationships).toHaveLength(1);
+    expect(breakdown.dimensions.referentialIntegrity.contributingRelationships[0].status).toBe("confirmed");
+  });
+
+  it("excludes weak and ambiguous inferred candidates until a user confirms them", () => {
+    const result = computeQualityScore([], [
+      relationship({
+        orphan_percentage: 100,
+        evidence: { verification_level: "weak_inferred" },
+      }),
+      relationship({
+        orphan_percentage: 10,
+        evidence: { verification_level: "strong_inferred" },
+      }),
+      relationship({
+        orphan_percentage: 90,
+        evidence: { verification_level: "ambiguous_inferred" },
+      }),
+    ]);
+    expect(result.referentialIntegrity).toBe(90);
+    const breakdown = result.calculationBreakdown as any;
+    expect(breakdown.dimensions.referentialIntegrity.relationshipCount).toBe(1);
+    expect(breakdown.dimensions.referentialIntegrity.excludedRelationshipCount).toBe(2);
+  });
+
+  it("includes a weak candidate after explicit user confirmation", () => {
+    const result = computeQualityScore([], [
+      relationship({
+        status: "confirmed",
+        orphan_percentage: 10,
+        evidence: { verification_level: "weak_inferred" },
+      }),
+    ]);
+    expect(result.referentialIntegrity).toBe(90);
+  });
+
+  it("returns N/A when every inferred relationship has been rejected", () => {
+    const result = computeQualityScore([], [
+      relationship({ status: "rejected", orphan_percentage: 100 }),
+    ]);
+    expect(result.referentialIntegrity).toBeNull();
+    expect(result.applicableDimensions).not.toContain("referentialIntegrity");
+    expect((result.calculationBreakdown as any).dimensions.referentialIntegrity.reason)
+      .toContain("all inferred relationships were rejected");
   });
 
   it("zero relationships -> referentialIntegrity is null (N/A), never 0", () => {

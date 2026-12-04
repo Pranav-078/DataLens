@@ -120,22 +120,58 @@ export interface QualityIssueWithNames extends QualityIssueRow {
   columnName: string | null;
 }
 
+export interface QualityIssueSeverityCounts {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+}
+
 export async function getQualityIssuesPaged(
   db: ProfilingDb,
   projectId: string,
   versionId: string,
   page: number,
-  pageSize: number
-): Promise<PagedResult<QualityIssueWithNames>> {
+  pageSize: number,
+  severity?: string,
+  search?: string
+): Promise<PagedResult<QualityIssueWithNames> & {
+  totalCountAll: number;
+  severityCounts: QualityIssueSeverityCounts;
+}> {
   await getVersionScopedToProject(db, projectId, versionId);
 
   const safePage = Math.max(1, page);
   const safePageSize = Math.min(Math.max(1, pageSize), MAX_PAGE_SIZE);
+  const searchTerm = search?.trim();
+  const searchWhere = searchTerm ? {
+    OR: [
+      { title: { contains: searchTerm, mode: "insensitive" as const } },
+      { description: { contains: searchTerm, mode: "insensitive" as const } },
+      { issueType: { contains: searchTerm, mode: "insensitive" as const } },
+    ],
+  } : {};
+  const allWhere = { versionId, ...searchWhere };
+  const where = { ...allWhere, ...(severity ? { severity } : {}) };
 
-  const [totalCount, rows, { tableNameById, columnById }] = await Promise.all([
-    db.qualityIssue.count({ where: { versionId } }),
+  const [
+    totalCount,
+    totalCountAll,
+    critical,
+    high,
+    medium,
+    low,
+    rows,
+    { tableNameById, columnById },
+  ] = await Promise.all([
+    db.qualityIssue.count({ where }),
+    db.qualityIssue.count({ where: allWhere }),
+    db.qualityIssue.count({ where: { ...allWhere, severity: "critical" } }),
+    db.qualityIssue.count({ where: { ...allWhere, severity: "high" } }),
+    db.qualityIssue.count({ where: { ...allWhere, severity: "medium" } }),
+    db.qualityIssue.count({ where: { ...allWhere, severity: "low" } }),
     db.qualityIssue.findMany({
-      where: { versionId },
+      where,
       skip: (safePage - 1) * safePageSize,
       take: safePageSize,
       orderBy: { createdAt: "desc" },
@@ -155,14 +191,17 @@ export async function getQualityIssuesPaged(
     pageSize: safePageSize,
     totalCount,
     totalPages: Math.max(1, Math.ceil(totalCount / safePageSize)),
+    totalCountAll,
+    severityCounts: { critical, high, medium, low },
   };
 }
-
 export interface RelationshipWithNames extends InferredRelationshipRow {
   parentTableName: string | null;
   parentColumnName: string | null;
+  parentColumnNames: Array<string | null>;
   childTableName: string | null;
   childColumnName: string | null;
+  childColumnNames: Array<string | null>;
 }
 
 export async function getRelationships(
@@ -181,8 +220,12 @@ export async function getRelationships(
     ...rel,
     parentTableName: tableNameById.get(rel.parentTableId) ?? null,
     parentColumnName: columnById.get(rel.parentColumnId)?.name ?? null,
+    parentColumnNames: (rel.parentColumnIds?.length ? rel.parentColumnIds : [rel.parentColumnId])
+      .map((id) => columnById.get(id)?.name ?? null),
     childTableName: tableNameById.get(rel.childTableId) ?? null,
     childColumnName: columnById.get(rel.childColumnId)?.name ?? null,
+    childColumnNames: (rel.childColumnIds?.length ? rel.childColumnIds : [rel.childColumnId])
+      .map((id) => columnById.get(id)?.name ?? null),
   }));
 }
 

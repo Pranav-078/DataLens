@@ -60,6 +60,109 @@ def test_profile_tables_response_includes_table_and_column_profile_summaries():
     assert 0.0 <= email_col["uniquenessRatio"] <= 1.0
 
 
+def _many_to_many_fixture_payload():
+    newline = chr(10)
+    authors = "author_id" + newline + "".join(f"A{i:03d}" + newline for i in range(30))
+    books = "book_id" + newline + "".join(f"B{i:03d}" + newline for i in range(20))
+    bridge = "author_id,book_id" + newline + "".join(
+        f"A{i % 30:03d},B{i % 20:03d}" + newline for i in range(60)
+    )
+    return [
+        {"tableName": "authors", "csvContent": authors},
+        {"tableName": "books", "csvContent": books},
+        {"tableName": "author_books", "csvContent": bridge},
+    ]
+
+
+def test_profile_endpoint_reports_duplicate_empty_and_constant_columns():
+    response = client.post(
+        "/internal/profile/tables",
+        json={
+            "tables": [{
+                "tableName": "quality",
+                "csvContent": (
+                    "id,id,,name,constant,empty,source,copy\n"
+                    "1,2,3,A,X,,alpha,alpha\n"
+                    "4,5,6,B,X,,beta,beta\n"
+                ),
+            }]
+        },
+    )
+
+    assert response.status_code == 200
+    issue_types = {item["issueType"] for item in response.json()["aggregatedIssues"]}
+    assert {
+        "duplicate_column_name",
+        "empty_column_name",
+        "duplicate_column",
+        "empty_column",
+        "constant_column",
+    }.issubset(issue_types)
+
+
+def test_profile_endpoint_exposes_many_to_many_bridge_evidence():
+    response = client.post(
+        "/internal/profile/tables",
+        json={"tables": _many_to_many_fixture_payload()},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["manyToManyRelationships"]) == 1
+    group = body["manyToManyRelationships"][0]
+    assert group["relationship_type"] == "many_to_many"
+    assert group["bridge_table"] == "author_books"
+    assert group["complete_pair_rows"] == 60
+    assert group["distinct_pair_count"] == 60
+    assert len(body["relationships"]) == 2
+    primary_keys = [
+        (item["table_name"], item["column_name"])
+        for item in body["primaryKeyCandidates"]
+        if item["is_primary_key_candidate"]
+    ]
+    assert set(primary_keys) == {("authors", "author_id"), ("books", "book_id")}
+    assert all(
+        relationship["evidence"]["many_to_many_groups"]
+        for relationship in body["relationships"]
+    )
+
+
+def test_relationship_rebuild_endpoint_exposes_many_to_many_bridge_evidence():
+    response = client.post(
+        "/internal/profile/relationships",
+        json={"tables": _many_to_many_fixture_payload()},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["manyToManyRelationships"]) == 1
+
+
+def test_profile_endpoint_keeps_empty_and_whitespace_only_counts_distinct():
+    resp = client.post(
+        "/internal/profile/tables",
+        json={
+            "tables": [{
+                "tableName": "values",
+                "csvContent": "value\n\"\"\n\n   \n\t\nNULL\nNA\ntext\n",
+            }]
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    column = body["tables"][0]["columns"][0]
+    assert body["tables"][0]["rowCount"] == 6  # the truly blank physical line is skipped
+    assert column["nullCount"] == 2
+    assert column["emptyStringCount"] == 1
+    assert column["whitespaceOnlyCount"] == 2
+
+    issue_counts = {
+        issue["issueType"]: issue["affectedRows"]
+        for issue in body["aggregatedIssues"]
+    }
+    assert issue_counts["empty_string"] == 1
+    assert issue_counts["whitespace_only"] == 2
+
+
 def test_uniqueness_ratio_is_none_when_column_has_zero_non_null_values():
     """Both data rows are the NULL sentinel, so non_null_count is 0 for this
     column — this is exactly the case uniquenessRatio's None-guard exists

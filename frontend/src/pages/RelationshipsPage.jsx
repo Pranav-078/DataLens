@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ArrowRight, CheckCircle2, ChevronRight, CircleAlert, GitBranch,
+  ArrowRight, CheckCircle2, ChevronRight, CircleAlert, GitBranch, Info,
   Link2, Network, RefreshCw, Search, ShieldCheck, Table2,
   Workflow, X
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
-  getVersionRelationships, rebuildVersionRelationships, getApiError
+  getVersionRelationships, rebuildVersionRelationships, updateVersionRelationshipStatus, getApiError
 } from "../services/api";
 
 const n = value => Number(value ?? 0);
@@ -32,13 +32,21 @@ function formatEvidence(key, value) {
   return String(value);
 }
 
-function EvidencePanel({ item }) {
+function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
   if (!item) return <aside className="panel rel-evidence-panel rel-evidence-empty">
     <div className="rel-evidence-empty-icon"><Workflow size={23}/></div>
     <h3>Select a relationship</h3>
     <p>Choose a connection in Graph View or a linked field in Table View to inspect its evidence, confidence and referential integrity.</p>
   </aside>;
 
+  const parentColumns = (Array.isArray(item.parentColumns) && item.parentColumns.length
+    ? item.parentColumns : Array.isArray(item.evidence?.parent_columns) ? item.evidence.parent_columns : [item.parentColumn]
+  ).filter(Boolean);
+  const childColumns = (Array.isArray(item.childColumns) && item.childColumns.length
+    ? item.childColumns : Array.isArray(item.evidence?.child_columns) ? item.evidence.child_columns : [item.childColumn]
+  ).filter(Boolean);
+  const isComposite = parentColumns.length > 1 || childColumns.length > 1;
+  const isAmbiguous = item.status === "inferred" && item.evidence?.verification_level === "ambiguous_inferred";
   const scalarEvidence = Object.entries(item.evidence || {}).filter(([, value]) =>
     value === null || ["string", "number", "boolean"].includes(typeof value)
   );
@@ -48,30 +56,39 @@ function EvidencePanel({ item }) {
   const alternatives = Array.isArray(item.evidence?.other_candidate_parents)
     ? item.evidence.other_candidate_parents
     : [];
+  const uncertaintyReasons = Array.isArray(item.evidence?.uncertainty_reasons)
+    ? item.evidence.uncertainty_reasons
+    : [];
 
   return <aside className="panel rel-evidence-panel">
     <div className="rel-evidence-heading">
       <div><span className="eyebrow">RELATIONSHIP INSPECTOR</span><h2>Evidence details</h2></div>
-      <span className="rel-inspector-status"><i/> Selected</span>
+      <span className="rel-inspector-status"><i/> {humanize(item.status || "inferred")}</span>
     </div>
     <div className="rel-inspector-route">
-      <span className="rel-inspector-endpoint"><small>PARENT</small><strong>{item.parentTable}</strong><code>{item.parentColumn}</code></span>
+      <span className="rel-inspector-endpoint"><small>PARENT</small><strong>{item.parentTable}</strong><code>{parentColumns.join(" + ")}</code></span>
       <span className="rel-inspector-arrow"><ArrowRight size={16}/></span>
-      <span className="rel-inspector-endpoint child"><small>CHILD</small><strong>{item.childTable}</strong><code>{item.childColumn}</code></span>
+      <span className="rel-inspector-endpoint child"><small>CHILD</small><strong>{item.childTable}</strong><code>{childColumns.join(" + ")}</code></span>
     </div>
     <div className="rel-inspector-badges">
       <span className={"rel-confidence " + bandClass(item.confidenceBand)}>{humanize(item.confidenceBand || "candidate")} confidence</span>
-      <span className="rel-inferred-badge">Inferred · {item.evidence?.relationship_shape === "one_to_one" ? "1 to 1" : "1 to many"}</span>
+      <span className="rel-inferred-badge">{isAmbiguous ? (isComposite ? "Ambiguous composite mapping" : "Ambiguous relationship") : isComposite ? "Composite foreign key" : humanize(item.evidence?.verification_level || "inferred") + " · " + (item.evidence?.relationship_shape === "one_to_one" ? "1 to 1" : "1 to many")}</span>
     </div>
     <div className="rel-inspector-metrics">
       <Metric title="CONFIDENCE" value={percent(item.confidence)} note="Heuristic score, not a probability"/>
       <Metric title="VALUE OVERLAP" value={percent(item.valueOverlap)} note="Child values in parent"/>
-      <Metric title="ORPHANS" value={count(item.orphanCount)} note="Unmatched child values" tone={n(item.orphanCount) ? "warning" : "success"}/>
-      <Metric title="ORPHAN RATE" value={n(item.orphanPercentage).toFixed(2) + "%"} note="Of checked child values"/>
+      <Metric title="ORPHAN ROWS" value={count(item.orphanCount)} note="Unmatched non-null child rows" tone={n(item.orphanCount) ? "warning" : "success"}/>
+      <Metric title="DISTINCT ORPHAN VALUES" value={count(item.evidence?.unmatched_distinct_child_values)} note="Unique unmatched child identifiers"/>
+      <Metric title="NON-NULL CHILD ROWS" value={count(item.evidence?.child_non_null_count)} note="Rows included in the orphan-rate denominator"/>
+      <Metric title="ORPHAN RATE" value={n(item.orphanPercentage).toFixed(2) + "%"} note="Of non-null child rows"/>
     </div>
     {Array.isArray(item.orphanExamples) && item.orphanExamples.length > 0 && <section className="rel-inspector-section rel-orphan-box">
       <h3><CircleAlert size={14}/> Sample orphan values</h3>
       <div>{item.orphanExamples.map((value, index) => <code key={index}>{String(value)}</code>)}</div>
+    </section>}
+    {uncertaintyReasons.length > 0 && <section className="rel-inspector-section rel-uncertainty-box">
+      <h3><CircleAlert size={14}/> Evidence limitations</h3>
+      <ul>{uncertaintyReasons.map((reason, index) => <li key={index}>{humanize(reason)}</li>)}</ul>
     </section>}
     {scoreTerms.length > 0 && <section className="rel-inspector-section">
       <h3>Confidence score breakdown</h3>
@@ -86,10 +103,18 @@ function EvidencePanel({ item }) {
     {alternatives.length > 0 && <section className="rel-inspector-section">
       <h3>Alternative parent candidates</h3>
       <div className="rel-alternative-list">{alternatives.map((candidate, index) => <div key={index}>
-        <span>{candidate.parent_table}.{candidate.parent_column}</span><strong>{percent(candidate.confidence)}</strong>
+        <span>{candidate.parent_table}.{Array.isArray(candidate.parent_columns) ? candidate.parent_columns.join(" + ") : candidate.parent_column}</span><strong>{percent(candidate.confidence)}</strong>
       </div>)}</div>
     </section>}
-    <div className="rel-evidence-advisory"><ShieldCheck size={15}/><span>This is an inferred relationship, not an enforced database constraint. Validate it before using it as a verified key.</span></div>
+    <div className="rel-review-actions">
+      {item.status !== "confirmed" && <button type="button" className="primary-button" disabled={isUpdating} onClick={() => onUpdateStatus(item.id, "confirmed")}>
+        {isUpdating ? "Saving…" : "Confirm relationship"}
+      </button>}
+      {item.status !== "rejected" && <button type="button" className="secondary-button" disabled={isUpdating} onClick={() => onUpdateStatus(item.id, "rejected")}>
+        Reject relationship
+      </button>}
+    </div>
+    <div className="rel-evidence-advisory"><ShieldCheck size={15}/><span>Confirmation records your review; it does not create an enforced database constraint. Rejected candidates remain stored for auditability.</span></div>
   </aside>;
 }
 
@@ -107,8 +132,8 @@ function TableView({ tables, items, focusedTable, selectedId, onFocusTable, onSe
         <ChevronRight size={15}/>
       </button>
       <div className="rel-table-view-columns">{(table.columns || []).map(column => {
-        const parentLinks = links.filter(item => item.parentTable === name && item.parentColumn === column.columnName);
-        const childLinks = links.filter(item => item.childTable === name && item.childColumn === column.columnName);
+        const parentLinks = links.filter(item => item.parentTable === name && (item.parentColumns?.length ? item.parentColumns : item.evidence?.parent_columns || [item.parentColumn]).includes(column.columnName));
+        const childLinks = links.filter(item => item.childTable === name && (item.childColumns?.length ? item.childColumns : item.evidence?.child_columns || [item.childColumn]).includes(column.columnName));
         const isPk = column.isPkCandidate || parentLinks.length > 0;
         const isFk = childLinks.length > 0;
         return <div className="rel-table-view-column" key={column.id || column.columnName}>
@@ -231,8 +256,8 @@ function RelationshipGraph({
           className={String(rel.id) === String(selectedId) ? "rel-network-edge-label selected" : "rel-network-edge-label"}
           style={{ left: middleX - 88, top: middleY - 13 }}
           onClick={() => onSelect(rel.id)}
-          title={`${rel.parentTable}.${rel.parentColumn} → ${rel.childTable}.${rel.childColumn}`}>
-          {rel.parentColumn} → {rel.childColumn}
+          title={`${rel.parentTable}.${(rel.parentColumns || rel.evidence?.parent_columns || [rel.parentColumn]).join(" + ")} → ${rel.childTable}.${(rel.childColumns || rel.evidence?.child_columns || [rel.childColumn]).join(" + ")}`}>
+          {(rel.parentColumns || rel.evidence?.parent_columns || [rel.parentColumn]).join(" + ")} → {(rel.childColumns || rel.evidence?.child_columns || [rel.childColumn]).join(" + ")}
         </button>;
       })}
 
@@ -265,6 +290,9 @@ function RelationshipGraph({
 export function RelationshipsPage({ projectId, versionId }) {
   const [items, setItems] = useState([]);
   const [tables, setTables] = useState([]);
+  const [manyToMany, setManyToMany] = useState([]);
+  const [primaryKeyCandidates, setPrimaryKeyCandidates] = useState([]);
+  const [profileMode, setProfileMode] = useState("full");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState("");
@@ -273,6 +301,7 @@ export function RelationshipsPage({ projectId, versionId }) {
   const [filter, setFilter] = useState("all");
   const [view, setView] = useState("graph");
   const [rebuilding, setRebuilding] = useState(false);
+  const [updatingRelationship, setUpdatingRelationship] = useState(false);
   const [notice, setNotice] = useState("");
 
   const load = async () => {
@@ -284,11 +313,32 @@ export function RelationshipsPage({ projectId, versionId }) {
       const next = relationshipResponse.data.relationships || [];
       setItems(next);
       setTables(relationshipResponse.data.tables || []);
+      setManyToMany(relationshipResponse.data.manyToManyRelationships || []);
+      setPrimaryKeyCandidates(relationshipResponse.data.primaryKeyCandidates || []);
+      setProfileMode(relationshipResponse.data.profileMode || "full");
       setSelected(current => next.some(item => String(item.id) === String(current)) ? current : String(next[0]?.id ?? ""));
     } catch (err) {
       setError(getApiError(err));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const updateRelationshipStatus = async (relationshipId, status) => {
+    if (!projectId || !versionId || updatingRelationship) return;
+    setUpdatingRelationship(true);
+    setError("");
+    setNotice("");
+    try {
+      await updateVersionRelationshipStatus(projectId, versionId, relationshipId, status);
+      setItems(current => current.map(item =>
+        String(item.id) === String(relationshipId) ? { ...item, status } : item
+      ));
+      setNotice(status === "confirmed" ? "Relationship confirmed and saved." : "Relationship rejected and saved.");
+    } catch (err) {
+      setError(getApiError(err));
+    } finally {
+      setUpdatingRelationship(false);
     }
   };
 
@@ -300,7 +350,9 @@ export function RelationshipsPage({ projectId, versionId }) {
     try {
       const response = await rebuildVersionRelationships(projectId, versionId);
       await load();
-      setNotice(response.data.message || `Relationship rebuild completed: ${response.data.relationshipCount} link(s) found.`);
+      const linkCount = response.data.relationshipCount ?? response.data.relationships?.length ?? 0;
+      const bridgeCount = response.data.manyToManyRelationships?.length ?? 0;
+      setNotice(`Relationship rebuild completed: ${linkCount} link(s) and ${bridgeCount} many-to-many path(s) found.`);
     } catch (err) {
       setError(getApiError(err));
     } finally {
@@ -311,7 +363,7 @@ export function RelationshipsPage({ projectId, versionId }) {
   useEffect(() => { load(); }, [projectId, versionId]);
 
   const visible = useMemo(() => items.filter(item => {
-    const haystack = [item.parentTable, item.parentColumn, item.childTable, item.childColumn].join(" ").toLowerCase();
+    const haystack = [item.parentTable, ...(item.parentColumns || item.evidence?.parent_columns || [item.parentColumn]), item.childTable, ...(item.childColumns || item.evidence?.child_columns || [item.childColumn])].join(" ").toLowerCase();
     const matchesTable = !focusedTable || item.parentTable === focusedTable || item.childTable === focusedTable;
     return haystack.includes(search.toLowerCase()) && matchesTable &&
       (filter === "all" || (filter === "high" ? bandClass(item.confidenceBand) === "high" : n(item.orphanCount) > 0));
@@ -320,10 +372,9 @@ export function RelationshipsPage({ projectId, versionId }) {
   const summary = useMemo(() => ({
     relationships: items.length,
     tables: tables.length,
-    // Keep the orphan KPI aligned with the active table/search/filter scope.
-    // The inspector is scoped to one selected relationship; the dashboard
-    // metric represents the sum across currently visible relationships.
-    orphans: visible.reduce((sum, item) => sum + n(item.orphanCount), 0),
+    // Count affected links, not summed orphan rows, so the same child row
+    // cannot be double-counted across different relationship candidates.
+    relationshipsWithOrphans: visible.filter(item => n(item.orphanCount) > 0).length,
     confidence: items.length ? items.reduce((sum, item) => sum + n(item.confidence), 0) / items.length : 0,
     columns: tables.reduce((sum, table) => sum + (table.columns?.length || 0), 0),
   }), [items, tables, visible]);
@@ -347,8 +398,54 @@ export function RelationshipsPage({ projectId, versionId }) {
       <Metric title="INFERRED RELATIONSHIPS" value={count(summary.relationships)} note="Candidate links detected"/>
       <Metric title="TABLES ANALYZED" value={count(summary.tables)} note={count(summary.columns) + " columns profiled"}/>
       <Metric title="AVERAGE CONFIDENCE" value={percent(summary.confidence)} note="Mean inference confidence"/>
-      <Metric title="VISIBLE ORPHAN VALUES" value={count(summary.orphans)} note="Unmatched child rows across visible links" tone={summary.orphans ? "warning" : "success"}/>
+      <Metric title="LINKS WITH ORPHANS" value={count(summary.relationshipsWithOrphans)} note="Each relationship counted once; row totals are shown per link" tone={summary.relationshipsWithOrphans ? "warning" : "success"}/>
     </div>
+
+    {manyToMany.length > 0 && <section className="panel rel-many-to-many-panel">
+      <div className="panel-heading">
+        <div><h3>Many-to-many relationships</h3><p>Detected through complete, unique bridge-table key pairs.</p></div>
+        <span className="subtle-chip">{manyToMany.length} VERIFIED BRIDGE PATH{manyToMany.length === 1 ? "" : "S"}</span>
+      </div>
+      <div className="rel-many-to-many-grid">
+        {manyToMany.map(group => <article className="rel-many-to-many-card" key={group.id}>
+          <div className="rel-many-to-many-route">
+            <strong>{group.left_parent_table}</strong><ArrowRight size={14}/><strong>{group.right_parent_table}</strong>
+          </div>
+          <span>Through <b>{group.bridge_table}</b></span>
+          <small>{count(group.complete_pair_rows)} complete pairs · {count(group.distinct_pair_count)} unique pairs · {n(group.pair_coverage_percentage).toFixed(1)}% bridge coverage</small>
+          <span className={group.composite_key_candidate ? "rel-composite-key-status valid" : "rel-composite-key-status"}>{group.composite_key_candidate ? "Composite bridge key candidate" : "Bridge pair is not a complete composite key"}</span>
+        </article>)}
+      </div>
+    </section>}
+
+    {profileMode === "fast" && <div className="rel-preview-note">
+      <Info size={14}/> Fast Preview sampled column statistics and quality issues. Relationship value matching and key uniqueness use full-source values; inferred data types still come from the preview sample.
+    </div>}
+    {primaryKeyCandidates.some(candidate => candidate.candidateStatus !== "not_evaluated") && <section className="panel rel-key-candidates-panel">
+      <div className="panel-heading">
+        <div><h3>Primary key candidates</h3><p>Strict primary keys are unique, sufficiently populated and contain no missing identifiers. Nullable unique keys are shown separately.</p></div>
+        <span className="subtle-chip">{primaryKeyCandidates.filter(candidate => candidate.isPrimaryKeyCandidate).length} STRICT CANDIDATE{primaryKeyCandidates.filter(candidate => candidate.isPrimaryKeyCandidate).length === 1 ? "" : "S"}</span>
+      </div>
+      <div className="rel-key-candidate-grid">
+        {primaryKeyCandidates.filter(candidate => candidate.candidateStatus !== "not_evaluated").slice(0, 8).map(candidate => {
+          const status = candidate.isPrimaryKeyCandidate
+            ? "Primary key candidate"
+            : candidate.isReferenceKeyCandidate
+              ? "Nullable unique reference key"
+              : candidate.isSmallLookupCandidate
+                ? "Small lookup · manual review"
+                : humanize(candidate.candidateStatus || "rejected");
+          const confidence = candidate.confidence == null ? "N/A" : (n(candidate.confidence) * 100).toFixed(1) + "% heuristic";
+          return <article className={"rel-key-candidate-card " + (candidate.isPrimaryKeyCandidate ? "valid" : "")} key={candidate.tableName + "." + candidate.columnName}>
+            <div><strong>{candidate.tableName}.{candidate.columnName}</strong><span>{status}</span></div>
+            <small>{confidence} · {count(candidate.evidence?.distinct_count)} distinct · {count(candidate.evidence?.duplicate_rows_count)} duplicate rows · {n(candidate.evidence?.missing_percentage).toFixed(1)}% missing</small>
+            {candidate.rejectionReasons?.length > 0 && <p>{candidate.rejectionReasons.map(humanize).join(" · ")}</p>}
+            {candidate.reviewNotes?.length > 0 && <p>{candidate.reviewNotes.map(humanize).join(" · ")}</p>}
+          </article>;
+        })}
+      </div>
+      {primaryKeyCandidates.filter(candidate => candidate.candidateStatus !== "not_evaluated").length > 8 && <p className="rel-key-candidate-more">Showing 8 of {primaryKeyCandidates.filter(candidate => candidate.candidateStatus !== "not_evaluated").length} evaluated columns</p>}
+    </section>}
 
     <div className="rel-explorer-toolbar">
       <div className="rel-view-switch" role="tablist" aria-label="Relationship view">
@@ -381,7 +478,7 @@ export function RelationshipsPage({ projectId, versionId }) {
         {!loading && view === "table" && <TableView tables={tables} items={visible} focusedTable={focusedTable} selectedId={selectedItem?.id} onFocusTable={focusTable} onSelectRelationship={selectRelationship}/>}
         <div className="rel-integrity-note"><ShieldCheck size={15}/> Inferred links are advisory. Validate them before treating them as enforced primary or foreign keys.</div>
       </section>
-      <EvidencePanel item={selectedItem}/>
+      <EvidencePanel item={selectedItem} onUpdateStatus={updateRelationshipStatus} isUpdating={updatingRelationship}/>
     </div>
   </div>;
 }

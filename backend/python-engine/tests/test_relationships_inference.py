@@ -20,6 +20,7 @@ import pytest
 from app.relationships.inference import (
     infer_relationships,
     name_similarity,
+    name_similarity_at_least,
     type_exactness,
     _is_parent_candidate,
     _compute_containment,
@@ -320,6 +321,27 @@ class TestNameSimilarity:
         b = name_similarity("customers", "id", "orders", "customer_id")
         assert a == b
 
+    def test_threshold_prefilter_preserves_accepted_scores(self):
+        pairs = [
+            ("customers", "customer_id", "orders", "customer_id"),
+            ("customers", "id", "orders", "customer_id"),
+            ("regions", "region_code", "sales", "region_code"),
+        ]
+        for parent_table, parent_column, child_table, child_column in pairs:
+            expected = name_similarity(parent_table, parent_column, child_table, child_column)
+            actual = name_similarity_at_least(
+                parent_table, parent_column, child_table, child_column, 0.30
+            )
+            if expected >= 0.30:
+                assert actual == expected
+            else:
+                assert actual is None
+
+    def test_threshold_prefilter_rejects_names_below_threshold(self):
+        assert name_similarity_at_least(
+            "customers", "id", "orders", "shipping_zone", 0.30
+        ) is None
+
 
 class TestTypeExactness:
     def test_exact_match_is_1(self):
@@ -339,6 +361,293 @@ class TestNormalizeToken:
 
     def test_never_returns_empty_string(self):
         assert _normalize_token("id") != ""
+
+
+class TestManyToManyBridgeDetection:
+    @staticmethod
+    def _bridge_tables():
+        authors = pd.DataFrame({"author_id": [f"A{i:03d}" for i in range(30)]})
+        books = pd.DataFrame({"book_id": [f"B{i:03d}" for i in range(20)]})
+        bridge = pd.DataFrame({
+            "author_id": [f"A{i % 30:03d}" for i in range(60)],
+            "book_id": [f"B{i % 20:03d}" for i in range(60)],
+        })
+        return {"authors": authors, "books": books, "author_books": bridge}
+
+    def test_detects_many_to_many_only_through_a_complete_unique_bridge(self):
+        from app.relationships.inference import infer_many_to_many_relationships
+
+        tables = self._bridge_tables()
+        profiles = profile(tables)
+        edges = infer_relationships(tables, profiles.tables)
+        groups = infer_many_to_many_relationships(tables, edges)
+
+        assert len(edges) == 2
+        assert len(groups) == 1
+        group = groups[0]
+        assert group["relationship_type"] == "many_to_many"
+        assert group["bridge_table"] == "author_books"
+        assert group["complete_pair_rows"] == 60
+        assert group["distinct_pair_count"] == 60
+        assert group["pair_uniqueness_percentage"] == 100.0
+        assert group["pair_coverage_percentage"] == 100.0
+        assert all(edge.evidence["many_to_many_groups"] == groups for edge in edges)
+
+    def test_does_not_label_duplicate_bridge_pairs_as_valid_many_to_many(self):
+        from app.relationships.inference import infer_many_to_many_relationships
+
+        tables = self._bridge_tables()
+        tables["author_books"] = pd.concat(
+            [tables["author_books"], tables["author_books"].iloc[[0]]],
+            ignore_index=True,
+        )
+        profiles = profile(tables)
+        edges = infer_relationships(tables, profiles.tables)
+
+        assert infer_many_to_many_relationships(tables, edges) == []
+
+    def test_does_not_label_incomplete_bridge_keys_as_many_to_many(self):
+        from app.relationships.inference import infer_many_to_many_relationships
+
+        tables = self._bridge_tables()
+        tables["author_books"].loc[:10, "book_id"] = ""
+        profiles = profile(tables)
+        edges = infer_relationships(tables, profiles.tables)
+
+        assert infer_many_to_many_relationships(tables, edges) == []
+
+
+class TestVectorizedValueCounts:
+    def test_frequency_counts_preserve_identifier_text_and_exclude_missing_tokens(self):
+        from app.relationships.inference import _count_non_missing_values
+
+        values = pd.Series(["001", "1", "1", "NULL", "", "   ", " A "])
+        counts = _count_non_missing_values(values)
+
+        assert counts == {"001": 1, "1": 2, " A ": 1}
+
+
+class TestPrimaryKeyCandidateDiagnostics:
+    def test_reports_strict_primary_key_candidates_with_exact_counts(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        tables = {
+            "customers": pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]}),
+        }
+        profiles = profile(tables)
+        candidates = analyze_primary_key_candidates(tables, profiles.tables)
+        candidate = next(item for item in candidates if item["column_name"] == "customer_id")
+
+        assert candidate["candidate_status"] == "primary_key_candidate"
+        assert candidate["is_primary_key_candidate"] is True
+        assert candidate["is_reference_key_candidate"] is True
+        assert candidate["confidence"] == 1.0
+        assert candidate["distinct_count"] == 30
+        assert candidate["duplicate_rows_count"] == 0
+        assert candidate["missing_count"] == 0
+        assert candidate["rejection_reasons"] == []
+
+    def test_reports_duplicate_parent_keys_as_rejected_with_duplicate_counts(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        values = [f"C{i:03d}" for i in range(30)] + ["C000"]
+        tables = {"customers": pd.DataFrame({"customer_id": values})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
+
+        assert candidate["candidate_status"] == "rejected"
+        assert candidate["is_primary_key_candidate"] is False
+        assert candidate["duplicate_key_values_count"] == 1
+        assert candidate["duplicate_rows_count"] == 1
+        assert "duplicate_non_null_key_values" in candidate["rejection_reasons"]
+
+    def test_unique_but_nullable_key_is_not_misreported_as_a_primary_key(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        values = [f"C{i:03d}" for i in range(30)] + [""]
+        tables = {"customers": pd.DataFrame({"customer_id": values})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
+
+        assert candidate["candidate_status"] == "reference_key_candidate", {
+            "inferred_type": candidate["inferred_type"],
+            "distinct_count": candidate["distinct_count"],
+            "non_missing_count": candidate["non_missing_count"],
+            "uniqueness_ratio": candidate["uniqueness_ratio"],
+            "missing_percentage": candidate["missing_percentage"],
+            "rejection_reasons": candidate["rejection_reasons"],
+        }
+        assert candidate["is_primary_key_candidate"] is False
+        assert candidate["is_reference_key_candidate"] is True
+        assert candidate["empty_string_count"] == 1
+        assert "nullable_unique_reference_key_not_a_strict_primary_key" in candidate["rejection_reasons"]
+
+    def test_unique_parent_key_above_ten_percent_missing_is_rejected(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        values = [f"C{i:03d}" for i in range(27)] + [""] * 4
+        tables = {"customers": pd.DataFrame({"customer_id": values})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
+
+        assert candidate["candidate_status"] == "rejected"
+        assert candidate["is_reference_key_candidate"] is False
+        assert candidate["missing_percentage"] > 10.0
+        assert "missing_key_rate_exceeds_10_percent" in candidate["rejection_reasons"]
+
+    def test_fast_preview_marks_key_type_inference_as_sampled(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        tables = {"customers": pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(
+            tables, profiles.tables, profile_mode="fast"
+        )[0]
+
+        assert candidate["statistics_source"] == "full_source"
+        assert candidate["type_inference_source"] == "sampled_profile"
+        assert candidate["profile_mode"] == "fast"
+
+    def test_small_unique_tables_are_reported_as_insufficient_evidence(self):
+        from app.relationships.inference import analyze_primary_key_candidates
+
+        tables = {"lookup": pd.DataFrame({"code": [f"K{i}" for i in range(10)]})}
+        profiles = profile(tables)
+        candidate = analyze_primary_key_candidates(tables, profiles.tables)[0]
+
+        assert candidate["candidate_status"] == "small_lookup_key_candidate"
+        assert candidate["is_primary_key_candidate"] is False
+        assert candidate["is_small_lookup_candidate"] is True
+        assert "small_lookup_requires_exact_high_confidence_child_match" in candidate["review_notes"]
+
+
+class TestAmbiguousParentCandidates:
+    def test_equal_parent_candidates_are_flagged_instead_of_appearing_verified(self):
+        values = [f"ID{i:03d}" for i in range(30)]
+        tables = {
+            "alpha": pd.DataFrame({"id": values}),
+            "beta": pd.DataFrame({"id": values}),
+            "records": pd.DataFrame({"id": values}),
+        }
+        profiles = profile(tables)
+        relationships = infer_relationships(tables, profiles.tables)
+        record_relationship = next(
+            item for item in relationships
+            if item.child_table == "records" and item.child_column == "id"
+        )
+
+        assert record_relationship.evidence["ambiguous_parent_candidates"] is True
+        assert record_relationship.evidence["confidence_margin_to_next_candidate"] == 0.0
+        assert record_relationship.evidence["verification_level"] == "ambiguous_inferred"
+        assert len(record_relationship.evidence["other_candidate_parents"]) >= 1
+        assert "multiple_parent_candidates_have_similar_confidence" in record_relationship.evidence["uncertainty_reasons"]
+
+
+class TestConservativeValueNormalization:
+    def test_trim_whitespace_matches_identifiers_without_changing_source_values(self):
+        parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
+        child = pd.DataFrame({"customer_id": [f" C{i:03d} " for i in range(30)]})
+        tables = {"customers": parent, "orders": child}
+        profiles = profile(tables)
+        relationships = infer_relationships(tables, profiles.tables)
+
+        assert len(relationships) == 1
+        relation = relationships[0]
+        assert relation.value_overlap == 1.0
+        assert relation.evidence["raw_value_overlap"] == 0.0
+        assert relation.evidence["normalization_method"] == "trim_whitespace"
+        assert relation.evidence["normalization_penalty"] == 0.03
+        assert relation.orphan_count == 0
+        assert "non_exact_value_normalization_was_required" in relation.evidence["uncertainty_reasons"]
+
+    def test_casefold_matching_is_explicit_and_penalized(self):
+        parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
+        child = pd.DataFrame({"customer_id": [f"c{i:03d}" for i in range(30)]})
+        tables = {"customers": parent, "orders": child}
+        profiles = profile(tables)
+        relationships = infer_relationships(tables, profiles.tables)
+
+        assert len(relationships) == 1
+        relation = relationships[0]
+        assert relation.value_overlap == 1.0
+        assert relation.evidence["raw_value_overlap"] == 0.0
+        assert relation.evidence["normalization_method"] == "trim_whitespace_casefold"
+        assert relation.evidence["normalization_penalty"] == 0.08
+        assert "case_insensitive_matching_was_used" in relation.evidence["uncertainty_reasons"]
+
+    def test_normalization_is_rejected_when_it_collapses_distinct_parent_keys(self):
+        parent_values = ["A", " A "] + [f"C{i:03d}" for i in range(2, 30)]
+        child_values = ["A", " a "] + [f"C{i:03d}" for i in range(2, 30)]
+        tables = {
+            "customers": pd.DataFrame({"customer_id": parent_values}),
+            "orders": pd.DataFrame({"customer_id": child_values}),
+        }
+        profiles = profile(tables)
+        relationships = infer_relationships(tables, profiles.tables)
+
+        assert len(relationships) == 1
+        relation = relationships[0]
+        assert relation.evidence["normalization_method"] == "exact_string"
+        assert relation.evidence["raw_value_overlap"] < 1.0
+        assert relation.orphan_count == 1
+
+    def test_leading_zero_identifiers_are_never_numerically_coerced(self):
+        parent = pd.DataFrame({"customer_id": [f"{i:03d}" for i in range(30)]})
+        child = pd.DataFrame({"customer_id": [str(i) for i in range(30)]})
+        tables = {"customers": parent, "orders": child}
+        profiles = profile(tables)
+
+        assert infer_relationships(tables, profiles.tables) == []
+
+
+class TestMissingValueEvidence:
+    def test_empty_and_whitespace_values_are_not_reported_as_null_or_orphans(self):
+        parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
+        child = pd.DataFrame({
+            "customer_id": ["C000", "NOT-FOUND", None, "", "   "],
+        })
+        tables = {"customers": parent, "orders": child}
+        profiles = profile(tables)
+        relationships = infer_relationships(tables, profiles.tables)
+
+        assert len(relationships) == 1
+        relation = relationships[0]
+        assert relation.orphan_count == 1
+        assert relation.orphan_percentage == 50.0
+        assert relation.evidence["child_checked_count"] == 2
+        assert relation.evidence["child_non_null_count"] == 2
+        assert relation.evidence["child_null_count"] == 1
+        assert relation.evidence["child_empty_string_count"] == 1
+        assert relation.evidence["child_whitespace_only_count"] == 1
+        assert relation.evidence["child_missing_count"] == 3
+        assert relation.evidence["child_row_count"] == 5
+        assert relation.evidence["parent_row_count"] == 30
+        assert relation.evidence["parent_key_is_unique"] is True
+        assert relation.evidence["parent_duplicate_rows_count"] == 0
+        assert relation.evidence["matched_row_count"] == 1
+        assert relation.evidence["unmatched_row_count"] == 1
+        assert relation.evidence["referential_integrity_ratio"] == 0.5
+        assert relation.evidence["normalization_method"] == "exact_string"
+        assert relation.evidence["verification_level"] == "moderate_inferred"
+        assert "some_non_null_child_rows_do_not_match_the_parent_key" in relation.evidence["uncertainty_reasons"]
+
+    def test_parent_with_more_than_ten_percent_blank_identifiers_is_not_a_parent_key(self):
+        parent = pd.DataFrame({
+            "customer_id": [f"C{i:03d}" for i in range(30)] + ["   "] * 5,
+        })
+        child = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
+        tables = {"customers": parent, "orders": child}
+        profiles = profile(tables)
+
+        assert infer_relationships(tables, profiles.tables) == []
+
+    def test_child_with_more_than_sixty_percent_blank_identifiers_is_not_inferred(self):
+        parent = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)]})
+        child = pd.DataFrame({"customer_id": [f"C{i:03d}" for i in range(30)] + [" "] * 70})
+        tables = {"customers": parent, "orders": child}
+        profiles = profile(tables)
+
+        assert infer_relationships(tables, profiles.tables) == []
 
 
 class TestErrorHandling:
@@ -491,3 +800,377 @@ class TestFullSourceParentValidation:
             if item.child_table == "orders" and item.child_column == "customer_id"
         ]
         assert rel.evidence["relationship_shape"] == "one_to_one"
+
+
+class TestMixedIdentifierTypes:
+    def test_digit_string_child_matches_integer_parent_without_numeric_coercion(self):
+        customers = pd.DataFrame({"id": list(range(1, 31))})
+        # Keep fewer than 80% numeric-looking values so the profiler
+        # classifies this column as string, while retaining >50% overlap.
+        child_ids = [str(value) for value in range(1, 21)]
+        child_ids[0] = "001"  # not the same identifier as integer 1
+        child_ids.extend(f"external-{value}" for value in range(10))
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "customer_id": child_ids,
+        })
+        tables = {"customers": customers, "orders": orders}
+        profiles = profile(tables)
+
+        matches = [
+            item for item in infer_relationships(tables, profiles.tables)
+            if item.child_table == "orders" and item.child_column == "customer_id"
+        ]
+
+        assert len(matches) == 1
+        relationship = matches[0]
+        assert relationship.evidence["parent_type"] == "integer"
+        assert relationship.evidence["child_type"] == "string"
+        assert relationship.evidence["score_terms"]["type_exactness"] == 0.6
+        assert relationship.value_overlap == pytest.approx(19 / 30)
+        assert relationship.orphan_count == 11
+        # The API deliberately caps orphan examples to five deterministic values.
+        assert relationship.orphan_examples == ["001", "external-0", "external-1", "external-2", "external-3"]
+
+
+class TestErrorObservability:
+    def test_skipped_candidate_errors_are_logged_and_valid_pairs_still_survive(
+        self, monkeypatch, caplog
+    ):
+        import logging
+        import app.relationships.inference as inference
+
+        customers = make_customers(30)
+        customers["broken_id"] = [f"B{i:03d}" for i in range(30)]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(40)],
+            "customer_id": [customers["id"][i % 30] for i in range(40)],
+        })
+        tables = {"customers": customers, "orders": orders}
+        profiles = profile(tables)
+
+        original = inference._source_column_data
+
+        def fail_one_column(sampled_profile, series, source_counts=None):
+            if series.name == "broken_id":
+                raise RuntimeError("synthetic column scan failure")
+            return original(sampled_profile, series, source_counts)
+
+        monkeypatch.setattr(inference, "_source_column_data", fail_one_column)
+        with caplog.at_level(logging.ERROR, logger="datasage-profiler"):
+            relationships = inference.infer_relationships(tables, profiles.tables)
+
+        assert any(
+            item.parent_table == "customers"
+            and item.parent_column == "id"
+            and item.child_table == "orders"
+            and item.child_column == "customer_id"
+            for item in relationships
+        )
+        assert "relationship parent candidate skipped" in caplog.text
+        assert "relationship candidate pair skipped" in caplog.text
+        assert "synthetic column scan failure" in caplog.text
+
+
+    def test_identifier_values_with_leading_zeros_are_not_normalized_away(self):
+        # Stringified membership must preserve identifier semantics:
+        # "00123" and "123" are distinct values unless a future, explicit
+        # normalization policy says otherwise.
+        parent = pd.Series(["00123", "00456"])
+        child = pd.Series(["123", "00456"])
+        result = _compute_containment(parent, child)
+
+        assert result.containment == pytest.approx(0.5)
+        assert result.matched_distinct_count == 1
+        assert result.orphan_distinct_count == 1
+        assert result.orphan_examples == ["123"]
+
+class TestSmallLookupRelationships:
+    def test_exact_small_lookup_domain_is_reported_as_unconfirmed_candidate(self):
+        statuses = pd.DataFrame({"status": ["open", "pending", "closed", "cancelled", "archived"]})
+        values = ["open", "pending", "closed", "cancelled", "archived"]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "status": [values[i % len(values)] for i in range(30)],
+        })
+        tables = {"statuses": statuses, "orders": orders}
+        result = profile(tables)
+
+        matches = [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "statuses" and item.child_table == "orders"
+            and item.parent_column == "status" and item.child_column == "status"
+        ]
+
+        assert len(matches) == 1
+        assert matches[0].value_overlap == 1.0
+        assert matches[0].confidence <= 0.64
+        assert matches[0].evidence["verification_level"] == "weak_inferred"
+        assert matches[0].evidence["small_lookup_candidate"] is True
+        assert "small_lookup_key_requires_manual_confirmation" in matches[0].evidence["uncertainty_reasons"]
+
+    def test_similar_column_name_with_unrelated_small_domain_is_rejected(self):
+        statuses = pd.DataFrame({"status": ["open", "pending", "closed", "cancelled", "archived"]})
+        values = ["new", "queued", "failed", "done", "unknown"]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "status": [values[i % len(values)] for i in range(30)],
+        })
+        tables = {"statuses": statuses, "orders": orders}
+        result = profile(tables)
+
+        assert not [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "statuses" and item.child_table == "orders"
+        ]
+
+    def test_partial_overlap_in_small_lookup_is_not_promoted(self):
+        statuses = pd.DataFrame({"status": ["open", "pending", "closed", "cancelled", "archived"]})
+        values = ["open", "pending", "closed", "cancelled", "archived"]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "status": [values[i % len(values)] if i < 24 else "unknown" for i in range(30)],
+        })
+        tables = {"statuses": statuses, "orders": orders}
+        result = profile(tables)
+
+        assert not [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "statuses" and item.child_table == "orders"
+        ]
+
+    def test_duplicate_small_parent_values_are_rejected(self):
+        statuses = pd.DataFrame({"status": ["open", "pending", "closed", "closed", "archived"]})
+        values = ["open", "pending", "closed", "archived"]
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(30)],
+            "status": [values[i % len(values)] for i in range(30)],
+        })
+        tables = {"statuses": statuses, "orders": orders}
+        result = profile(tables)
+
+        assert not [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "statuses" and item.child_table == "orders"
+        ]
+
+class TestDateAndUuidRelationshipKeys:
+    def test_date_dimension_keys_are_supported_with_exact_matching(self):
+        dates = pd.date_range("2024-01-01", periods=30).strftime("%Y-%m-%d").tolist()
+        calendar = pd.DataFrame({"date": dates})
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(60)],
+            "date": [dates[i % len(dates)] for i in range(60)],
+        })
+        tables = {"calendar": calendar, "orders": orders}
+        result = profile(tables)
+
+        matches = [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "calendar" and item.child_table == "orders"
+            and item.parent_column == "date" and item.child_column == "date"
+        ]
+
+        assert len(matches) == 1
+        assert matches[0].value_overlap == 1.0
+        assert matches[0].evidence["score_terms"]["type_exactness"] == 1.0
+        assert matches[0].evidence["normalization_method"] == "exact_string"
+
+    def test_uuid_string_identifiers_are_supported_without_numeric_coercion(self):
+        import uuid
+
+        user_ids = [str(uuid.UUID(int=index + 1)) for index in range(30)]
+        users = pd.DataFrame({"user_id": user_ids})
+        orders = pd.DataFrame({
+            "order_id": [f"O{i:03d}" for i in range(60)],
+            "user_id": [user_ids[i % len(user_ids)] for i in range(60)],
+        })
+        tables = {"users": users, "orders": orders}
+        result = profile(tables)
+
+        matches = [
+            item for item in infer_relationships(tables, result.tables)
+            if item.parent_table == "users" and item.child_table == "orders"
+            and item.parent_column == "user_id" and item.child_column == "user_id"
+        ]
+
+        assert len(matches) == 1
+        assert matches[0].value_overlap == 1.0
+        assert matches[0].evidence["normalization_method"] == "exact_string"
+
+
+class TestCompositeForeignKeyInference:
+    def test_infers_ordered_composite_foreign_key_and_counts_orphan_rows(self):
+        parent = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        child = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)] + ["R9", None],
+            "period_code": [f"P{i // 5}" for i in range(30)] + ["P9", "P0"],
+        })
+        tables = {"region_periods": parent, "sales": child}
+        # The child has one novel region value, so per-component distinct-value
+        # overlap is only 5/6 even though composite tuple containment is >90%.
+        assert len(set(child["region_code"]) & set(parent["region_code"])) / len(set(child["region_code"])) < 0.9
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        composite = [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+        ]
+
+        assert len(composite) == 1
+        relationship = composite[0]
+        assert relationship.parent_table == "region_periods"
+        assert relationship.child_table == "sales"
+        assert relationship.parent_columns == ("region_code", "period_code")
+        assert relationship.child_columns == ("region_code", "period_code")
+        assert relationship.evidence["parent_tuple_is_unique"] is True
+        assert relationship.evidence["child_partial_null_tuple_rows"] == 1
+        assert relationship.evidence["unmatched_child_rows"] == 1
+        assert relationship.orphan_count == 1
+        assert relationship.orphan_examples == ["R9 | P9"]
+        assert relationship.value_overlap > 0.9
+
+    def test_rejects_duplicate_composite_parent_tuples(self):
+        parent = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        parent.loc[29, ["region_code", "period_code"]] = ["R0", "P0"]
+        # Repeated child tuples ensure neither side qualifies as a unique
+        # composite parent after the duplicate is introduced above.
+        child = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 10}" for i in range(30)],
+        })
+        tables = {"region_periods": parent, "sales": child}
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+
+        assert not [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+        ]
+
+    def test_empty_and_whitespace_composite_components_are_partial_nulls(self):
+        parent = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        child = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)] + ["R9", None, "", "R1"],
+            "period_code": [f"P{i // 5}" for i in range(30)] + ["P9", "P0", "P1", "   "],
+        })
+        tables = {"region_periods": parent, "sales": child}
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        composite = [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+            and relationship.parent_table == "region_periods"
+            and relationship.child_table == "sales"
+        ]
+
+        assert len(composite) == 1
+        relationship = composite[0]
+        assert relationship.evidence["child_complete_tuple_rows"] == 31
+        assert relationship.evidence["child_partial_null_tuple_rows"] == 3
+        assert relationship.evidence["unmatched_child_rows"] == 1
+        assert relationship.orphan_examples == ["R9 | P9"]
+
+    def test_marks_competing_composite_parent_tables_as_ambiguous(self):
+        parent_values = {
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        }
+        first_parent = pd.DataFrame(parent_values)
+        second_parent = pd.DataFrame(parent_values)
+        child = pd.DataFrame({
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        tables = {
+            "region_periods": first_parent,
+            "region_periods_backup": second_parent,
+            "sales": child,
+        }
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        candidates = [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+            and relationship.child_table == "sales"
+        ]
+
+        assert {item.parent_table for item in candidates} == {
+            "region_periods", "region_periods_backup"
+        }
+        assert all(
+            item.evidence["verification_level"] == "ambiguous_inferred"
+            and item.evidence["ambiguous_parent_mapping"] is True
+            and len(item.evidence["competing_parent_mappings"]) == 2
+            and len(item.evidence["other_candidate_parents"]) == 1
+            and "multiple_parent_composite_mappings_match_same_child_columns"
+            in item.evidence["uncertainty_reasons"]
+            for item in candidates
+        )
+
+    def test_preserves_leading_zeroes_in_composite_tuple_matching(self):
+        parent = pd.DataFrame({
+            "region_code": [f"{i % 5:03d}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        })
+        child = pd.DataFrame({
+            "region_code": [f"{i % 5:03d}" for i in range(30)] + ["1"],
+            "period_code": [f"P{i // 5}" for i in range(30)] + ["P0"],
+        })
+        tables = {"region_periods": parent, "sales": child}
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        composite = [
+            relationship for relationship in relationships
+            if relationship.evidence.get("relationship_type") == "composite_foreign_key"
+            and relationship.parent_table == "region_periods"
+            and relationship.child_table == "sales"
+        ]
+
+        assert len(composite) == 1
+        assert composite[0].orphan_count == 1
+        assert composite[0].orphan_examples == ["1 | P0"]
+        assert composite[0].evidence["tuple_containment"] < 1.0
+
+    def test_marks_reciprocal_composite_relationships_as_directionally_ambiguous(self):
+        shared_values = {
+            "region_code": [f"R{i % 5}" for i in range(30)],
+            "period_code": [f"P{i // 5}" for i in range(30)],
+        }
+        tables = {
+            "source_a": pd.DataFrame(shared_values),
+            "source_b": pd.DataFrame(shared_values),
+        }
+        result = profile(tables)
+
+        relationships = infer_relationships(tables, result.tables)
+        reciprocal = [
+            item for item in relationships
+            if item.evidence.get("relationship_type") == "composite_foreign_key"
+        ]
+
+        assert {
+            (item.parent_table, item.child_table) for item in reciprocal
+        } == {("source_a", "source_b"), ("source_b", "source_a")}
+        assert all(
+            item.evidence["reciprocal_candidate"] is True
+            and item.evidence["verification_level"] == "ambiguous_inferred"
+            and "reciprocal_composite_relationship_candidates"
+            in item.evidence["uncertainty_reasons"]
+            for item in reciprocal
+        )
+

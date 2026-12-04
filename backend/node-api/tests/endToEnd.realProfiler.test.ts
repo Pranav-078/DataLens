@@ -27,9 +27,10 @@ function customersCsv(): string {
 }
 
 function ordersCsv(): string {
+  const statuses = ["delivered", "shipped", "processing", "cancelled"];
   const rows = Array.from(
     { length: 40 },
-    (_, index) => `O${String(index).padStart(3, "0")},C${String(index % 25).padStart(3, "0")},delivered`
+    (_, index) => `O${String(index).padStart(3, "0")},C${String(index % 25).padStart(3, "0")},${statuses[index % statuses.length]}`
   );
   return "order_id,customer_id,status\n" + rows.join("\n") + "\n";
 }
@@ -137,6 +138,39 @@ describe.skipIf(!pythonAvailable)(
       const { prisma } = await import("../src/db/prisma.js");
       const db = prisma as unknown as ReturnType<typeof createFakeDb>;
       expect(db._fake.relationships.length).toBeGreaterThan(0);
+    }, 30_000);
+
+    it("infers and persists an ordered composite foreign key through the full Node API", async () => {
+      const parentRows = Array.from(
+        { length: 30 },
+        (_, index) => `R${index % 5},P${Math.floor(index / 5)}`
+      );
+      const childRows = Array.from(
+        { length: 40 },
+        (_, index) => {
+          const key = index % 30;
+          return `S${String(index).padStart(3, "0")},R${key % 5},P${Math.floor(key / 5)}`;
+        }
+      );
+      const app = await loadAppPointedAtRealPython();
+      const response = await request(app)
+        .post("/uploads/validate")
+        .attach("files", Buffer.from("region_code,period_code\n" + parentRows.join("\n") + "\n"), "region_periods.csv")
+        .attach("files", Buffer.from("sale_id,region_code,period_code\n" + childRows.join("\n") + "\n"), "sales.csv");
+
+      expect(response.status).toBe(200);
+      const { prisma } = await import("../src/db/prisma.js");
+      const db = prisma as unknown as ReturnType<typeof createFakeDb>;
+      const composite = db._fake.relationships.find(
+        (relationship) => (relationship.evidence as Record<string, unknown>)?.relationship_type === "composite_foreign_key"
+      );
+      expect(composite).toBeTruthy();
+      expect(composite?.parentColumnIds).toHaveLength(2);
+      expect(composite?.childColumnIds).toHaveLength(2);
+      expect(composite?.parentColumnId).toBe(composite?.parentColumnIds?.[0]);
+      expect(composite?.childColumnId).toBe(composite?.childColumnIds?.[0]);
+      expect((composite?.evidence as Record<string, unknown>)?.parent_columns).toEqual(["region_code", "period_code"]);
+      expect((composite?.evidence as Record<string, unknown>)?.child_columns).toEqual(["region_code", "period_code"]);
     }, 30_000);
 
     it("dirty CSVs produce real, contract-valid quality issues through the full Node API", async () => {

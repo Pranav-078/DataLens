@@ -7,7 +7,7 @@ let server: http.Server;
 let baseUrl: string;
 let nextHandler: http.RequestListener = (_req, res) => {
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify({ status: "profiled", tableCount: 1, findingCount: 0, tables: [], findings: [], relationships: [] }));
+  res.end(JSON.stringify({ status: "profiled", tableCount: 1, findingCount: 0, tables: [sampleTableSummary], findings: [], relationships: [] }));
 };
 
 beforeAll(async () => {
@@ -29,6 +29,31 @@ async function loadClientPointedAt(url: string, timeoutMs = 500) {
 }
 
 const sampleTables = [{ tableName: "customers", csvContent: "id,email\n1,a@x.com\n" }];
+const sampleTableSummary = {
+  tableName: "customers",
+  rowCount: 1,
+  columnCount: 2,
+  columns: [
+    {
+      columnName: "id",
+      inferredType: "integer",
+      nullCount: 0,
+      nullPercentage: 0,
+      nonNullCount: 1,
+      distinctCount: 1,
+      uniquenessRatio: 1,
+    },
+    {
+      columnName: "email",
+      inferredType: "string",
+      nullCount: 0,
+      nullPercentage: 0,
+      nonNullCount: 1,
+      distinctCount: 1,
+      uniquenessRatio: 1,
+    },
+  ],
+};
 
 describe("profileTables — success", () => {
   it("returns the parsed findings array on a valid 200 response", async () => {
@@ -39,7 +64,7 @@ describe("profileTables — success", () => {
           status: "profiled",
           tableCount: 1,
           findingCount: 1,
-          tables: [],
+          tables: [sampleTableSummary],
           findings: [],
           aggregatedIssues: [
             {
@@ -75,7 +100,7 @@ describe("profileTables — success", () => {
   it("accepts an empty findings array as a valid, non-error result", async () => {
     nextHandler = (_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ status: "profiled", tableCount: 1, findingCount: 0, tables: [], findings: [], relationships: [] }));
+      res.end(JSON.stringify({ status: "profiled", tableCount: 1, findingCount: 0, tables: [sampleTableSummary], findings: [], relationships: [] }));
     };
     const profileTables = await loadClientPointedAt(baseUrl);
     await expect(profileTables(sampleTables)).resolves.toMatchObject({ findingCount: 0 });
@@ -94,7 +119,7 @@ describe("profileTables — distinct failure mappings (parity with callProfilerS
     nextHandler = (_req, res) => {
       setTimeout(() => {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ status: "profiled", tableCount: 1, findingCount: 0, tables: [], findings: [], relationships: [] }));
+        res.end(JSON.stringify({ status: "profiled", tableCount: 1, findingCount: 0, tables: [sampleTableSummary], findings: [], relationships: [] }));
       }, 2000);
     };
     const profileTables = await loadClientPointedAt(baseUrl, 300);
@@ -125,7 +150,7 @@ describe("profileTables — distinct failure mappings (parity with callProfilerS
           status: "profiled",
           tableCount: 1,
           findingCount: 1,
-          tables: [],
+          tables: [sampleTableSummary],
           findings: [{ issue_type: "x" }], // missing every other required field
           relationships: [],
         })

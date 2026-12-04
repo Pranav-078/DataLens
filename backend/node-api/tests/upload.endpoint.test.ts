@@ -103,6 +103,7 @@ describe("POST /uploads/validate — integration (mocked Prisma, real HTTP + rea
       findingCount: 1,
       issueCount: 1,
       relationshipCount: 0,
+      primaryKeyCandidateCount: 0,
     });
 
     // The real point of this step: assert what actually got persisted,

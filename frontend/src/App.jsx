@@ -16,7 +16,9 @@ import {
   loginUser, registerUser, logoutUser
 } from "./services/api";
 
-function Shell({ children, onLogout, apiStatus, theme, onToggleTheme }) {
+function Shell({ children, onLogout, apiStatus, theme, onToggleTheme, currentUser, projectName }) {
+  const displayName = currentUser?.name || "Workspace user";
+  const avatarText = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase() || "DL";
   const links = [
     ["/", "Overview", LayoutDashboard],
     ["/datasets", "Data catalog", Database],
@@ -28,20 +30,20 @@ function Shell({ children, onLogout, apiStatus, theme, onToggleTheme }) {
   return <div className="app-shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark"><Activity size={19}/></div><span>data<span className="brand-accent">lens</span></span><small>BETA</small></div>
-      <div className="workspace-switch"><b>D</b><span><strong>DataLens workspace</strong><small>Personal workspace</small></span><ChevronDown size={14}/></div>
+      <div className="workspace-switch"><b>{avatarText}</b><span><strong>{projectName || "DataLens workspace"}</strong><small>Personal workspace</small></span><ChevronDown size={14}/></div>
       <div className="nav-label">WORKSPACE</div>
       {links.map(([to, label, Icon]) => <NavLink end={to === "/"} to={to} key={to} className={({ isActive }) => "nav-link" + (isActive ? " active" : "")}><Icon size={17}/>{label}</NavLink>)}
       <div className="nav-label nav-gap">INTELLIGENCE</div>
       <NavLink to="/ai" className={({ isActive }) => "nav-link" + (isActive ? " active" : "")}><Sparkles size={17}/>AI workspace</NavLink>
       <div className="sidebar-bottom">
         <div className="help-card"><BookOpen size={16}/><strong>New to DataLens?</strong><p>Explore how data quality monitoring works.</p><a href="https://github.com/Pranav-078/DataLens" target="_blank" rel="noreferrer">View documentation <ArrowUpRight size={13}/></a></div>
-        <button className="profile-row" onClick={onLogout}><b>DL</b><span><strong>Workspace user</strong><small>Workspace session</small></span><LogOut size={15}/></button>
+        <button className="profile-row" onClick={onLogout} aria-label={"Sign out " + displayName}><b>{avatarText}</b><span><strong>{displayName}</strong><small>{currentUser?.email || "Preview workspace"}</small></span><LogOut size={15}/></button>
       </div>
     </aside>
     <main className="main-area">
       <header className="topbar">
         <div className="crumb">Workspace <i>/</i> <strong>{({ "/": "Overview", "/datasets": "Data catalog", "/upload": "Upload CSVs", "/issues": "Quality issues", "/relationships": "Relationships", "/ai": "AI workspace" })[location.pathname] || "Workspace"}</strong></div>
-        <div className="top-actions"><span className={"api-status " + apiStatus}><i/> {apiStatus === "ready" ? "API connected" : apiStatus === "checking" ? "Checking API…" : "API unavailable"}</span><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} aria-pressed={theme === "dark"} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>{theme === "dark" ? <Sun size={16}/> : <Moon size={16}/>}<span>{theme === "dark" ? "Light mode" : "Dark mode"}</span></button><b className="top-avatar">DL</b></div>
+        <div className="top-actions"><span className={"api-status " + apiStatus}><i/> {apiStatus === "ready" ? "API connected" : apiStatus === "checking" ? "Checking API…" : "API unavailable"}</span><button type="button" className="theme-toggle" onClick={onToggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} aria-pressed={theme === "dark"} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>{theme === "dark" ? <Sun size={16}/> : <Moon size={16}/>}<span>{theme === "dark" ? "Light mode" : "Dark mode"}</span></button><b className="top-avatar" aria-label={displayName}>{avatarText}</b></div>
       </header>
       <div className="page-content">{children}</div>
     </main>
@@ -50,6 +52,7 @@ function Shell({ children, onLogout, apiStatus, theme, onToggleTheme }) {
 
 export default function App() {
   const [auth, setAuth] = useState(false);
+  const [currentUser, setCurrentUser] = useState(null);
   const [authEnabled, setAuthEnabled] = useState(false);
   const [registrationAllowed, setRegistrationAllowed] = useState(true);
   const [authChecking, setAuthChecking] = useState(true);
@@ -88,6 +91,7 @@ export default function App() {
       setRegistrationAllowed(response.data.registrationAllowed !== false);
       setAuth(Boolean(response.data.authenticated));
       const restoredUser = response.data.user;
+      setCurrentUser(restoredUser || null);
       if (restoredUser?.projectId) {
         setProjectId(restoredUser.projectId);
         localStorage.setItem("datalens-project-id", restoredUser.projectId);
@@ -146,11 +150,13 @@ export default function App() {
       // Clear the local session even if the logout request fails.
     } finally {
       setAuth(false);
+      setCurrentUser(null);
       navigate("/login");
     }
   };
 
   const applyAuthenticatedUser = user => {
+    setCurrentUser(user || null);
     if (user?.projectId) {
       setProjectId(user.projectId);
       localStorage.setItem("datalens-project-id", user.projectId);
@@ -178,6 +184,7 @@ export default function App() {
   };
 
   const continuePreview = () => {
+    setCurrentUser(null);
     setAuth(true);
     navigate("/");
   };
@@ -205,7 +212,7 @@ export default function App() {
   if (authChecking) return <div className="auth-loading">Checking DataLens access…</div>;
   if (!auth) return <Routes><Route path="/login" element={<LoginPage authEnabled={authEnabled} registrationAllowed={registrationAllowed} onLogin={handleLogin} onRegister={handleRegister} onContinue={continuePreview} initialNotice={authCheckError}/>}/><Route path="*" element={<Navigate to="/login" replace/>}/></Routes>;
 
-  return <Shell onLogout={logout} apiStatus={apiStatus} theme={theme} onToggleTheme={toggleTheme}>
+  return <Shell onLogout={logout} apiStatus={apiStatus} theme={theme} onToggleTheme={toggleTheme} currentUser={currentUser} projectName={projectName}>
     <Routes>
       <Route path="/" element={<Dashboard projectId={projectId} versionId={versionId}/>}/>
       <Route path="/upload" element={<UploadPage projectId={projectId} onComplete={complete}/>}/>

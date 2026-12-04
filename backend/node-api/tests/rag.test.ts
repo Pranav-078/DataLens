@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   applyRerankOrder,
+  mapWithConcurrency,
+  CitationMarkerSanitizer,
   evaluateRetrieval,
+  sanitizeCitationMarkers,
   reciprocalRankFusion,
+  resolveOrderedColumnNames,
   splitTextIntoChunks,
   type RankedChunk,
 } from "../src/modules/ai/rag.js";
@@ -20,6 +24,43 @@ function chunk(id: string, similarity: number | null = null, lexical_score: numb
     lexical_score,
   };
 }
+
+describe("bounded async concurrency", () => {
+  it("limits in-flight work and preserves input result order", async () => {
+    let active = 0;
+    let maximumActive = 0;
+    const results = await mapWithConcurrency([0, 1, 2, 3, 4, 5], 2, async value => {
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      active -= 1;
+      return value * 10;
+    });
+
+    expect(maximumActive).toBe(2);
+    expect(results).toEqual([0, 10, 20, 30, 40, 50]);
+  });
+
+  it("stops scheduling new work after the first failure and waits for in-flight work", async () => {
+    const started: number[] = [];
+    const completed: number[] = [];
+    const pending = mapWithConcurrency([0, 1, 2, 3], 2, async value => {
+      started.push(value);
+      if (value === 0) throw new Error("provider failed");
+      await new Promise(resolve => setTimeout(resolve, 5));
+      completed.push(value);
+      return value;
+    });
+
+    await expect(pending).rejects.toThrow("provider failed");
+    expect(started).toEqual([0, 1]);
+    expect(completed).toEqual([1]);
+  });
+
+  it("rejects invalid concurrency values", async () => {
+    await expect(mapWithConcurrency([1], 0, async value => value)).rejects.toThrow();
+  });
+});
 
 describe("RAG chunking", () => {
   it("preserves markdown section headings and creates overlapping chunks", () => {
@@ -66,6 +107,29 @@ describe("safe reranking", () => {
   });
 });
 
+describe("citation validation", () => {
+  it("preserves only citation markers backed by retrieved sources", () => {
+    expect(sanitizeCitationMarkers("Grounded [D1], invented [D2], malformed [Dabc].", 1))
+      .toBe("Grounded [D1], invented [unverified citation], malformed [unverified citation].");
+    expect(sanitizeCitationMarkers("No source [D1].", 0))
+      .toBe("No source [unverified citation].");
+  });
+
+  it("validates citation markers split across streaming chunks", () => {
+    const sanitizer = new CitationMarkerSanitizer(1);
+    expect(sanitizer.push("Evidence [D")).toBe("Evidence ");
+    expect(sanitizer.push("1] and [D2")).toBe("[D1] and ");
+    expect(sanitizer.push("]")).toBe("[unverified citation]");
+    expect(sanitizer.finish()).toBe("");
+  });
+
+  it("does not emit an incomplete citation marker at end of stream", () => {
+    const sanitizer = new CitationMarkerSanitizer(1);
+    expect(sanitizer.push("Text [D")).toBe("Text ");
+    expect(sanitizer.finish()).toBe("[unverified citation]");
+  });
+});
+
 describe("retrieval evaluation", () => {
   it("calculates precision, recall, reciprocal rank and nDCG", () => {
     const metrics = evaluateRetrieval(["irrelevant", "relevant-a", "irrelevant-2"], ["relevant-a", "relevant-b"], 3);
@@ -85,3 +149,31 @@ describe("retrieval evaluation", () => {
     expect(metrics.ndcgAtK).toBe(0);
   });
 });
+
+describe("ordered relationship component resolution", () => {
+  it("preserves composite component order when resolving column IDs", () => {
+    const names = new Map([
+      ["column-region", "region_code"],
+      ["column-period", "period_code"],
+    ]);
+    expect(resolveOrderedColumnNames(
+      ["column-period", "column-region"],
+      "column-period",
+      "period_code",
+      names,
+    )).toEqual(["period_code", "region_code"]);
+  });
+
+  it("falls back to legacy singular columns and exposes missing component IDs", () => {
+    const names = new Map([["legacy-column", "customer_id"]]);
+    expect(resolveOrderedColumnNames([], "legacy-column", "customer_id", names))
+      .toEqual(["customer_id"]);
+    expect(resolveOrderedColumnNames(
+      ["legacy-column", "missing-column"],
+      "legacy-column",
+      "customer_id",
+      names,
+    )).toEqual(["customer_id", "[missing column: missing-column]"]);
+  });
+});
+

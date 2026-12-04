@@ -32,6 +32,19 @@ services:
       timeout: 3s
       retries: 10
 
+  migrate:
+    build:
+      context: ./backend/node-api
+      dockerfile: Dockerfile
+      target: migrate
+    restart: "no"
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["npx", "prisma", "migrate", "deploy"]
+
   api:
     build: ./backend/node-api
     restart: unless-stopped
@@ -43,6 +56,7 @@ services:
       STORAGE_ROOT: ${STORAGE_ROOT}
       MAX_FILE_SIZE_BYTES: ${MAX_FILE_SIZE_BYTES}
       MAX_FILES_PER_UPLOAD: ${MAX_FILES_PER_UPLOAD}
+      MAX_UPLOAD_BODY_BYTES: ${MAX_UPLOAD_BODY_BYTES:-104857600}
       # Always use Compose DNS inside the Docker network; localhost here is the API container.
       PROFILER_BASE_URL: http://profiler:8001
       PROFILER_TIMEOUT_MS: ${PROFILER_TIMEOUT_MS:-240000}
@@ -53,6 +67,8 @@ services:
       RAG_TOP_K: ${RAG_TOP_K:-5}
       RAG_MIN_SIMILARITY: ${RAG_MIN_SIMILARITY:-0.20}
       RAG_HISTORY_MESSAGES: ${RAG_HISTORY_MESSAGES:-8}
+      RAG_MAX_DOCUMENT_CHUNKS: ${RAG_MAX_DOCUMENT_CHUNKS:-250}
+      RAG_EMBEDDING_CONCURRENCY: ${RAG_EMBEDDING_CONCURRENCY:-3}
       AUTH_ENABLED: ${AUTH_ENABLED:-false}
       AUTH_ALLOW_REGISTRATION: ${AUTH_ALLOW_REGISTRATION:-true}
       AUTH_ADMIN_EMAIL: ${AUTH_ADMIN_EMAIL:-}
@@ -66,6 +82,22 @@ services:
       db:
         condition: service_healthy
       profiler:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: runtime
+      args:
+        VITE_API_BASE_URL: /api
+    restart: unless-stopped
+    ports:
+      - "5173:8080"
+    depends_on:
+      api:
         condition: service_healthy
 
 volumes:

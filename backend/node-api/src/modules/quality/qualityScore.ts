@@ -18,18 +18,16 @@ import type { ProfileRelationship } from "../uploads/profilerClient.js";
  * Each non-referential dimension's score is computed from a WEIGHTED
  * AVERAGE of affectedPercentage across that dimension's already-aggregated
  * QualityIssue-shaped records (weighted by each issue's own totalRows).
- * This is NOT the same as an exact, deduplicated row-level applicability
- * count — if two different issue types in the same dimension both flag
- * overlapping rows in the same table, those rows are effectively counted
- * twice toward that dimension's degradation, because each issue's
- * affectedPercentage is computed independently and the average doesn't
- * know the two issues share rows. This was a known, accepted simplification
- * from the original Phase 0 architecture review (full row-level dedup
- * would require tracking which exact rows each issue touches across issue
- * types, which the current QualityIssue schema does not retain — it keeps
- * capped example row_uids, not the full set). It's unlikely to swing a
- * score by more than a few points in practice, but it is a real,
- * documented approximation, not an oversight.
+ * This is NOT an exact, deduplicated row-level applicability count.
+ * The issue records do not retain the complete set of affected row IDs
+ * (only capped examples), so overlap between different issue types cannot
+ * be determined here. The weighted mean can therefore overstate or
+ * understate the true percentage of unique affected rows depending on
+ * how issue row sets overlap and how many issue groups are present. It is
+ * an issue-rate summary, not a row-union metric; callers and UI must not
+ * describe it as the percentage of distinct rows affected. Exact row-union
+ * scoring requires retaining or computing row membership before those
+ * identities are discarded.
  */
 
 // ── Phase 2 design weights — see docs/phase2.md for the full writeup.
@@ -112,6 +110,23 @@ function computeIssueDimension(
 ): DimensionComputation {
   const relevant = issues.filter((i) => i.dimension === dimensionKey);
 
+  for (const issue of relevant) {
+    if (
+      !Number.isFinite(issue.affectedPercentage) ||
+      issue.affectedPercentage < 0 ||
+      issue.affectedPercentage > 100 ||
+      !Number.isFinite(issue.affectedRows) ||
+      issue.affectedRows < 0 ||
+      !Number.isFinite(issue.totalRows) ||
+      issue.totalRows < 0 ||
+      issue.affectedRows > issue.totalRows
+    ) {
+      throw new RangeError(
+        `Invalid quality issue scoring inputs for ${issue.tableName}.${issue.columnName ?? "*"} (${issue.issueType})`
+      );
+    }
+  }
+
   if (relevant.length === 0) {
     return { score: 100, issueCount: 0, contributingIssues: [] };
   }
@@ -143,50 +158,101 @@ interface ReferentialComputation {
   score: number | null; // null = N/A
   applicable: boolean;
   relationshipCount: number;
+  excludedRelationshipCount: number;
+  excludedRelationships: Array<{
+    parentTable: string;
+    parentColumn: string;
+    childTable: string;
+    childColumn: string;
+    status: string;
+    verificationLevel: unknown;
+    reason: string;
+  }>;
   contributingRelationships: Array<{
     parentTable: string;
     parentColumn: string;
     childTable: string;
     childColumn: string;
     orphanPercentage: number;
+    status: string;
+    verificationLevel: unknown;
   }>;
   reason: string | null; // only set when N/A
 }
 
-/** referentialIntegrity = mean(1 - orphanPercentage/100) over every
- * inferred relationship for this version. N/A (not zero) when there are
+/** referentialIntegrity = mean(1 - orphanPercentage/100) over eligible
+ * inferred or confirmed relationships. Weak, ambiguous and rejected candidates
+ * are excluded until explicitly confirmed. N/A (not zero) when there are
  * no relationships at all — a dataset with no detectable relationships
  * hasn't been shown to have a referential problem, it simply has nothing
  * to check, which is a different thing from "this dimension scored 0". */
 function computeReferentialIntegrity(relationships: ProfileRelationship[]): ReferentialComputation {
-  if (relationships.length === 0) {
+  // A rejected candidate is a human decision that it is not a real
+  // relationship. Weak or ambiguous candidates are not reliable enough to
+  // influence the score until a user explicitly confirms them.
+  const eligibleRelationships = relationships.filter((relationship) => {
+    if (
+      !Number.isFinite(relationship.orphan_percentage) ||
+      relationship.orphan_percentage < 0 ||
+      relationship.orphan_percentage > 100
+    ) return false;
+    if (relationship.status === "rejected") return false;
+    if (relationship.status === "confirmed") return true;
+    const verificationLevel = relationship.evidence?.verification_level;
+    return !["weak_inferred", "ambiguous_inferred"].includes(String(verificationLevel ?? ""));
+  });
+  const excludedRelationships = relationships
+    .filter((relationship) => !eligibleRelationships.includes(relationship))
+    .map((relationship) => ({
+      parentTable: relationship.parent_table,
+      parentColumn: relationship.parent_column,
+      childTable: relationship.child_table,
+      childColumn: relationship.child_column,
+      status: relationship.status,
+      verificationLevel: relationship.evidence?.verification_level ?? null,
+      reason: !Number.isFinite(relationship.orphan_percentage) ||
+        relationship.orphan_percentage < 0 || relationship.orphan_percentage > 100
+        ? "invalid_orphan_percentage"
+        : relationship.status === "rejected"
+          ? "rejected_during_review"
+          : "weak_or_ambiguous_candidate_requires_confirmation",
+    }));
+
+  if (eligibleRelationships.length === 0) {
     return {
       score: null,
       applicable: false,
       relationshipCount: 0,
+      excludedRelationshipCount: excludedRelationships.length,
+      excludedRelationships,
       contributingRelationships: [],
-      reason: "no relationships were inferred for this version",
+      reason: relationships.length
+        ? "all inferred relationships were rejected, invalid or too uncertain for scoring"
+        : "no relationships were inferred for this version",
     };
   }
 
-  const sum = relationships.reduce((acc, r) => acc + (1 - r.orphan_percentage / 100), 0);
-  const score = round2(Math.max(0, (sum / relationships.length) * 100));
+  const sum = eligibleRelationships.reduce((acc, r) => acc + (1 - r.orphan_percentage / 100), 0);
+  const score = round2(Math.max(0, (sum / eligibleRelationships.length) * 100));
 
   return {
     score,
     applicable: true,
-    relationshipCount: relationships.length,
-    contributingRelationships: relationships.map((r) => ({
+    relationshipCount: eligibleRelationships.length,
+    excludedRelationshipCount: excludedRelationships.length,
+    excludedRelationships,
+    contributingRelationships: eligibleRelationships.map((r) => ({
       parentTable: r.parent_table,
       parentColumn: r.parent_column,
       childTable: r.child_table,
       childColumn: r.child_column,
       orphanPercentage: r.orphan_percentage,
+      status: r.status,
+      verificationLevel: r.evidence?.verification_level ?? null,
     })),
     reason: null,
   };
 }
-
 /**
  * Proportionally redistributes an inapplicable dimension's base weight
  * across the applicable dimensions, in proportion to their own base
@@ -304,6 +370,8 @@ export function computeQualityScore(
             weightedContribution: round2(weightsUsed.referentialIntegrity * (referential.score as number)),
             applicable: true,
             relationshipCount: referential.relationshipCount,
+            excludedRelationshipCount: referential.excludedRelationshipCount,
+            excludedRelationships: referential.excludedRelationships,
             contributingRelationships: referential.contributingRelationships,
           }
         : {
@@ -314,6 +382,8 @@ export function computeQualityScore(
             applicable: false,
             reason: referential.reason,
             relationshipCount: 0,
+            excludedRelationshipCount: referential.excludedRelationshipCount,
+            excludedRelationships: referential.excludedRelationships,
           },
     },
     weightRedistribution: weightRedistributed

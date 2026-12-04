@@ -101,6 +101,7 @@ model DatasetColumn {
   semanticType             String?                @map("semantic_type")
   isPkCandidate            Boolean                @default(false) @map("is_pk_candidate")
   pkConfidence             Decimal?               @map("pk_confidence") @db.Decimal(4, 3)
+  pkCandidateEvidence      Json?                  @map("pk_candidate_evidence")
   statistics               ColumnStatistics?
   table                    DatasetTable           @relation(fields: [tableId], references: [id], onDelete: Cascade)
   relationshipsAsChildCol  InferredRelationship[] @relation("RelChildColumn")
@@ -116,6 +117,9 @@ model DatasetColumn {
 model ColumnStatistics {
   columnId         String        @id @map("column_id")
   nullCount        Int           @map("null_count")
+  nonMissingCount  Int           @default(0) @map("non_missing_count")
+  emptyStringCount Int           @default(0) @map("empty_string_count")
+  whitespaceOnlyCount Int       @default(0) @map("whitespace_only_count")
   nullPercentage   Decimal       @map("null_percentage") @db.Decimal(6, 3)
   distinctCount    Int           @map("distinct_count")
   uniquenessRatio  Decimal       @map("uniqueness_ratio") @db.Decimal(6, 5)
@@ -200,6 +204,9 @@ model InferredRelationship {
   parentColumnId   String         @map("parent_column_id")
   childTableId     String         @map("child_table_id")
   childColumnId    String         @map("child_column_id")
+  /// Ordered column IDs for composite relationships; singular IDs remain the legacy first-column mapping.
+  parentColumnIds  Json           @default("[]") @map("parent_column_ids")
+  childColumnIds   Json           @default("[]") @map("child_column_ids")
   confidence       Decimal        @db.Decimal(4, 3)
   confidenceBand   String         @map("confidence_band")
   status           String         @default("inferred")

@@ -12,7 +12,9 @@
     "orders",
     "order_items",
     "tickets",
-    "ticket_events"
+    "ticket_events",
+    "region_periods",
+    "sales"
   ],
   "primary_keys": {
     "customers": "customer_id",
@@ -105,6 +107,10 @@
       "order_items": 337,
       "tickets": 100,
       "ticket_events": 300
+    },
+    "v4_composite": {
+      "region_periods": 30,
+      "sales": 32
     }
   },
   "expected_column_counts": {
@@ -134,6 +140,10 @@
       "order_items": 7,
       "tickets": 9,
       "ticket_events": 6
+    },
+    "v4_composite": {
+      "region_periods": 3,
+      "sales": 4
     }
   },
   "columns": {
@@ -358,6 +368,19 @@
         "event_type",
         "actor_role",
         "note"
+      ]
+    },
+    "v4_composite": {
+      "region_periods": [
+        "region_code",
+        "period_code",
+        "region_name"
+      ],
+      "sales": [
+        "sale_id",
+        "region_code",
+        "period_code",
+        "amount"
       ]
     }
   },
@@ -1078,5 +1101,40 @@
     "The records are synthetic and are not representative of production distributions.",
     "The NULL token is an explicit fixture convention because blank and quoted-empty CSV fields otherwise collapse when parsed by common CSV readers.",
     "No repair suggestions or DataSage profiling behavior is included."
+  ],
+  "many_to_many_bridges": [
+    {
+      "left_parent_table": "orders",
+      "left_parent_column": "order_id",
+      "right_parent_table": "products",
+      "right_parent_column": "product_id",
+      "bridge_table": "order_items",
+      "left_bridge_column": "order_id",
+      "right_bridge_column": "product_id"
+    },
+    {
+      "left_parent_table": "orders",
+      "left_parent_column": "order_id",
+      "right_parent_table": "product_variants",
+      "right_parent_column": "variant_id",
+      "bridge_table": "order_items",
+      "left_bridge_column": "order_id",
+      "right_bridge_column": "variant_id"
+    }
+  ],
+  "composite_foreign_keys": [
+    {
+      "from_table": "sales",
+      "from_columns": [
+        "region_code",
+        "period_code"
+      ],
+      "to_table": "region_periods",
+      "to_columns": [
+        "region_code",
+        "period_code"
+      ],
+      "description": "A two-column composite foreign key; both parent components repeat individually but the ordered tuple is unique."
+    }
   ]
 }

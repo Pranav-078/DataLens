@@ -150,6 +150,13 @@ export function createFakeDb() {
         }),
         findMany: vi.fn(async ({ where, skip, take, orderBy }: any) => {
           let matches = issues.filter((i) => i.versionId === where.versionId);
+          if (where.severity) matches = matches.filter((i) => i.severity === where.severity);
+          if (where.OR?.length) {
+            const terms = where.OR.flatMap((clause: any) => Object.entries(clause));
+            matches = matches.filter((issue) => terms.some(([field, rule]: any) =>
+              String(issue[field] ?? "").toLowerCase().includes(String(rule.contains).toLowerCase())
+            ));
+          }
           if (orderBy?.createdAt === "desc") {
             matches = [...matches].sort(
               (a, b) => (b.createdAt as Date).getTime() - (a.createdAt as Date).getTime()
@@ -157,7 +164,17 @@ export function createFakeDb() {
           }
           return matches.slice(skip, skip + take);
         }),
-        count: vi.fn(async ({ where }: any) => issues.filter((i) => i.versionId === where.versionId).length),
+        count: vi.fn(async ({ where }: any) => {
+          let matches = issues.filter((i) => i.versionId === where.versionId);
+          if (where.severity) matches = matches.filter((i) => i.severity === where.severity);
+          if (where.OR?.length) {
+            const terms = where.OR.flatMap((clause: any) => Object.entries(clause));
+            matches = matches.filter((issue) => terms.some(([field, rule]: any) =>
+              String(issue[field] ?? "").toLowerCase().includes(String(rule.contains).toLowerCase())
+            ));
+          }
+          return matches.length;
+        }),
       },
       inferredRelationship: {
         // Same fix as qualityIssue.create above: stored row now carries
@@ -176,6 +193,13 @@ export function createFakeDb() {
             if (relationships[index]?.versionId === where.versionId) relationships.splice(index, 1);
           }
           return { count: before - relationships.length };
+        }),
+        updateMany: vi.fn(async ({ where, data }: any) => {
+          const matches = relationships.filter(
+            row => row.id === where.id && row.versionId === where.versionId
+          );
+          matches.forEach(row => Object.assign(row, data));
+          return { count: matches.length };
         }),
       },
       qualityScore: {

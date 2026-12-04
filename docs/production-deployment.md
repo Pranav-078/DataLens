@@ -103,52 +103,55 @@ The generated directory contains confidential dataset contents and a database du
 
 ### Isolated restore drill
 
-Run this only on a recovery host or in a separate recovery environment. The example uses a different Compose project name and therefore creates separate database and storage volumes. Never substitute the live production Compose project name when testing a restore.
+Run this only on a recovery host or in a separate recovery environment. The
+example uses a different Compose project name and therefore creates separate
+database and storage volumes. Never substitute the live production project.
 
-1. Copy one complete backup directory to the recovery host and verify its checksums:
+1. Copy one complete backup directory to the recovery host and verify its
+   checksums:
 
 ```bash
-cd /path/to/DataLens
 BACKUP_DIR=/var/backups/datalens/datalens-YYYYMMDDTHHMMSSZ
 (cd "$BACKUP_DIR" && sha256sum --check SHA256SUMS)
 ```
 
-2. Copy the production environment file to the recovery host, supply the intended recovery secrets, and start only a fresh recovery database:
+2. Copy the production environment file to the recovery host, supply recovery
+   secrets and start a fresh recovery database:
 
 ```bash
 docker compose -p datalens-recovery --env-file .env.production -f docker-compose.production.yml up -d db
 ```
 
-3. Restore the database dump into that fresh recovery database. This command replaces objects in the recovery database; never point it at the live production project:
+3. Run the guarded restore script against the isolated project. It verifies
+   checksums and archive readability before changing services, restores the
+   database and uploaded-file volume, and reapplies least-privilege database
+   grants. The confirmation variable is mandatory because the operation
+   replaces database objects and storage contents:
 
 ```bash
-docker compose -p datalens-recovery --env-file .env.production -f docker-compose.production.yml exec -T db sh -ec 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --exit-on-error' < "$BACKUP_DIR/database.dump"
+COMPOSE_PROJECT_NAME=datalens-recovery \
+HTTP_PORT=18080 \
+STORAGE_VOLUME=datalens-recovery_storage_data \
+RESTORE_CONFIRMATION=YES \
+BACKUP_DIR="$BACKUP_DIR" \
+ENV_FILE=.env.production \
+bash ./scripts/restore-production.sh
 ```
 
-4. Restore uploaded files into the new recovery storage volume (which is empty on first use):
+4. Start the recovery API/frontend and verify readiness:
 
 ```bash
-docker run --rm \
-  --mount type=volume,src=datalens-recovery_storage_data,dst=/target \
-  --mount "type=bind,src=$BACKUP_DIR,dst=/backup,readonly" \
-  alpine:3.21 sh -ec 'tar -xzf /backup/storage.tar.gz -C /target'
-```
-
-5. Reapply the runtime database role grants and start the complete recovery stack. Prisma migrations are already recorded in the restored database; the migration job should report that there is nothing new to apply:
-
-```bash
-docker compose -p datalens-recovery --env-file .env.production -f docker-compose.production.yml run --rm db-privileges
 docker compose -p datalens-recovery --env-file .env.production -f docker-compose.production.yml up -d
-docker compose -p datalens-recovery --env-file .env.production -f docker-compose.production.yml ps
+curl -fsS http://127.0.0.1:18080/api/health/ready
 ```
 
-6. Verify readiness on the recovery host (adjust the port if it differs from the recovery environment):
-
-```bash
-curl -fsS http://127.0.0.1:8080/api/health/ready
-```
-
-The recovery project must remain isolated from public DNS and the live production network during the drill. Confirm that recent project versions, uploaded CSV files, relationships and user accounts are present before considering the backup procedure proven.
+The restore script restarts API/frontend only if they were running before the
+restore began. In a fresh recovery project, start the complete stack with the
+command above. Confirm user accounts, projects, recent dataset versions,
+relationships and uploaded CSV files before considering the backup procedure
+proven. The CI production smoke job performs this drill against an isolated
+Compose project; repeat it with the actual hosting environment and off-host
+backup media on a regular schedule.
 
 Monitor API/profiler logs, database disk and memory, storage growth, CPU, health-check failures, upload/profiler duration, and Gemini errors/costs. Alert on repeated 5xx responses, repeated failed readiness checks, database space thresholds and failed backups.
 

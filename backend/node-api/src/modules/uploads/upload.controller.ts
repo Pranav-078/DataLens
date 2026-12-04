@@ -79,6 +79,7 @@ export async function postUploadValidate(req: Request, res: Response) {
       findingCount: result.findingCount,
       issueCount: result.issueCount,
       relationshipCount: result.relationshipCount,
+      primaryKeyCandidateCount: result.primaryKeyCandidateCount,
     },
   });
 }

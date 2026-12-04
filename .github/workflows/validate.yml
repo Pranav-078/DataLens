@@ -78,6 +78,53 @@ jobs:
         run: npm run build
 
 
+
+  browser-e2e:
+    name: Playwright browser UI smoke
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install frontend dependencies and build
+        run: |
+          npm ci
+          npm run build
+      - name: Install pinned Playwright browser runner
+        run: |
+          python -m pip install playwright==1.55.0
+          python -m playwright install chromium
+      - name: Run browser UI smoke test
+        run: |
+          set -euo pipefail
+          npm run preview -- --host 127.0.0.1 > /tmp/datalens-vite-preview.log 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            cat /tmp/datalens-vite-preview.log
+            exit 1
+          fi
+          DATALENS_E2E_BASE_URL=http://127.0.0.1:4173 python e2e/smoke.py
+
+
   python-profiler:
     name: Python profiler tests
     runs-on: ubuntu-latest
@@ -87,6 +134,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
         with:
@@ -105,13 +154,51 @@ jobs:
           pip-audit --strict --no-deps -r requirements-dev.lock
       - name: Run profiler tests
         run: python -m pytest -q
-      - name: Upload tested Python dependency locks
+      - name: Evaluate relationships against labelled clean fixture
+        run: python ../../evaluation/relationship_accuracy.py
+      - name: Evaluate relationships against labelled dirty fixture
+        run: python ../../evaluation/relationship_accuracy.py --dataset-dir ../../fixtures/data/v2_dirty
+      - name: Evaluate relationships against labelled schema-drift fixture
+        run: python ../../evaluation/relationship_accuracy.py --dataset-dir ../../fixtures/data/v3_schema_drift
+      - name: Evaluate relationships against labelled composite fixture
+        run: python ../../evaluation/relationship_accuracy.py --dataset-dir ../../fixtures/data/v4_composite
+      - name: Benchmark relationship inference at multiple scales
+        run: python ../../evaluation/relationship_scalability.py --output /tmp/datalens-relationship-scalability.json
+      - name: Benchmark main and candidate on identical clean fixture
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/datalens-benchmark
+          git fetch origin main --depth=1
+          git worktree add --detach /tmp/datalens-main FETCH_HEAD
+          python /tmp/datalens-main/evaluation/relationship_benchmark.py \
+            --dataset-dir /tmp/datalens-main/fixtures/data/v1_clean \
+            --repeat 3 --warmup 1 --output /tmp/datalens-benchmark/main.json
+          python ../../evaluation/relationship_benchmark.py \
+            --dataset-dir ../../fixtures/data/v1_clean \
+            --repeat 3 --warmup 1 --profile-inference --output /tmp/datalens-benchmark/candidate.json
+          python ../../evaluation/memory_benchmark.py \
+            --repo-root /tmp/datalens-main \
+            --dataset-dir /tmp/datalens-main/fixtures/data/v1_clean \
+            --output /tmp/datalens-benchmark/main-memory.json
+          python ../../evaluation/memory_benchmark.py \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --dataset-dir "$GITHUB_WORKSPACE/fixtures/data/v1_clean" \
+            --output /tmp/datalens-benchmark/candidate-memory.json
+          python ../../evaluation/compare_benchmarks.py \
+            --baseline /tmp/datalens-benchmark/main.json \
+            --candidate /tmp/datalens-benchmark/candidate.json \
+            --baseline-memory /tmp/datalens-benchmark/main-memory.json \
+            --candidate-memory /tmp/datalens-benchmark/candidate-memory.json \
+            --output /tmp/datalens-benchmark/comparison.json
+          cat /tmp/datalens-benchmark/comparison.json
+      - name: Upload tested Python dependency locks and benchmark reports
         uses: actions/upload-artifact@v6
         with:
           name: python-dependency-locks
           path: |
             backend/python-engine/requirements.lock
             backend/python-engine/requirements-dev.lock
+            /tmp/datalens-benchmark/*.json
           if-no-files-found: error
 
 
@@ -145,10 +232,59 @@ jobs:
             git push origin "HEAD:${{ github.ref_name }}"
           fi
 
+  windows-developer-check:
+    name: Windows PowerShell clean-checkout verification
+    runs-on: windows-latest
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/datalens
+      AUTH_ENABLED: "false"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/python-engine/pyproject.toml
+      - name: Install Python profiler dependencies
+        working-directory: backend/python-engine
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Install backend dependencies
+        working-directory: backend/node-api
+        run: npm ci
+      - name: Generate Prisma client
+        working-directory: backend/node-api
+        run: npx prisma generate
+      - name: Build Node API
+        working-directory: backend/node-api
+        run: npm run build
+      - name: Test Node API
+        working-directory: backend/node-api
+        run: npm test
+      - name: Lint Node API
+        working-directory: backend/node-api
+        run: npm run lint
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Test Python profiler
+        working-directory: backend/python-engine
+        run: python -m pytest -q
+
   production-images:
     name: Production Compose validation and image builds
-    needs: [backend, frontend, python-profiler, python-lockfile-refresh]
-    if: ${{ always() && needs.backend.result == 'success' && needs.frontend.result == 'success' && needs.python-profiler.result == 'success' && (needs.python-lockfile-refresh.result == 'success' || needs.python-lockfile-refresh.result == 'skipped') }}
+    needs: [backend, frontend, python-profiler, python-lockfile-refresh, windows-developer-check, browser-e2e]
+    if: ${{ always() && needs.backend.result == 'success' && needs.frontend.result == 'success' && needs.python-profiler.result == 'success' && needs.windows-developer-check.result == 'success' && needs.browser-e2e.result == 'success' && (needs.python-lockfile-refresh.result == 'success' || needs.python-lockfile-refresh.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out the exact release source
@@ -160,10 +296,14 @@ jobs:
         with:
           name: python-dependency-locks
           path: backend/python-engine/
+      - name: Validate local development Compose configuration
+        run: docker compose --env-file .env.example -f docker-compose.yml config --quiet
       - name: Validate production Compose configuration
         run: docker compose --env-file .env.production.example -f docker-compose.production.yml config --quiet
       - name: Check production backup script syntax
         run: bash -n scripts/backup-production.sh
+      - name: Check production restore script syntax
+        run: bash -n scripts/restore-production.sh
       - name: Build production API, migration, profiler and frontend images
         run: docker compose --env-file .env.production.example -f docker-compose.production.yml build api migrate profiler frontend
       - name: Smoke-test production stack, database privileges and browser origin checks
@@ -303,13 +443,7 @@ jobs:
           done
           test "$recovery_db_ready" = "1"
 
-          HTTP_PORT=18080 "${recovery_compose[@]}" exec -T db sh -ec 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-acl --exit-on-error' < "$backup_dir/database.dump"
-          docker run --rm \
-            --mount type=volume,src=datalens-recovery-ci_storage_data,dst=/target \
-            --mount "type=bind,src=$backup_dir,dst=/backup,readonly" \
-            alpine:3.21 sh -ec 'tar -xzf /backup/storage.tar.gz -C /target'
-
-          HTTP_PORT=18080 "${recovery_compose[@]}" run --rm db-privileges
+          COMPOSE_PROJECT_NAME=datalens-recovery-ci HTTP_PORT=18080 STORAGE_VOLUME=datalens-recovery-ci_storage_data RESTORE_CONFIRMATION=YES BACKUP_DIR="$backup_dir" ENV_FILE=.env.production.example bash ./scripts/restore-production.sh
           HTTP_PORT=18080 "${recovery_compose[@]}" up -d
           recovery_ready=0
           for attempt in $(seq 1 36); do

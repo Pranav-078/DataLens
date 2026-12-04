@@ -24,7 +24,7 @@ beforeEach(() => {
 /** Seeds one project with one version, two tables (with columns + stats),
  * one issue, one relationship, and a computed score. Returns every id a
  * test might need, so individual tests stay short. */
-async function seedFullVersion() {
+async function seedFullVersion(relationshipShape = "one_to_many", manyToManyGroups: any[] = []) {
   const project = await db.project.create({ data: { name: "Acme" } });
   const version = await db.datasetVersion.create({
     data: { projectId: project.id, versionNumber: 1, status: "ready" },
@@ -70,7 +70,7 @@ async function seedFullVersion() {
       parentTableId: customersTable.id, parentColumnId: idColumn.id,
       childTableId: ordersTable.id, childColumnId: (await db.datasetColumn.findMany({ where: { tableId: { in: [ordersTable.id] } } }))[0]!.id,
       confidence: 0.96, confidenceBand: "high", status: "inferred",
-      valueOverlap: 0.98, orphanCount: 2, orphanPercentage: 5, orphanExamples: ["BAD1"], evidence: {},
+      valueOverlap: 0.98, orphanCount: 2, orphanPercentage: 5, orphanExamples: ["BAD1"], evidence: { relationship_shape: relationshipShape, many_to_many_groups: manyToManyGroups },
     },
   });
 
@@ -210,11 +210,48 @@ describe("GET /projects/:projectId/versions/:versionId/issues", () => {
     const page1 = await request(app).get(`/projects/${project.id}/versions/${version.id}/issues?page=1&pageSize=2`);
     expect(page1.body.issues).toHaveLength(2);
     expect(page1.body.totalCount).toBe(5);
+    expect(page1.body.totalCountAll).toBe(5);
+    expect(page1.body.severityCounts).toMatchObject({ low: 5, critical: 0, high: 0, medium: 0 });
     expect(page1.body.totalPages).toBe(3);
     expect(page1.body.page).toBe(1);
 
     const page3 = await request(app).get(`/projects/${project.id}/versions/${version.id}/issues?page=3&pageSize=2`);
     expect(page3.body.issues).toHaveLength(1); // last page, partial
+  });
+
+  it("filters by severity and searches issue type, title and description server-side", async () => {
+    const project = await db.project.create({ data: { name: "P" } });
+    const version = await db.datasetVersion.create({ data: { projectId: project.id, versionNumber: 1, status: "ready" } });
+    for (const item of [
+      { issueType: "invalid_email", severity: "high", title: "Invalid email format", description: "Email does not match the expected format." },
+      { issueType: "empty_string", severity: "medium", title: "Empty email", description: "The email field is blank." },
+      { issueType: "invalid_date", severity: "high", title: "Invalid date", description: "Date could not be parsed." },
+    ]) {
+      await db.qualityIssue.create({
+        data: {
+          versionId: version.id, tableId: null, columnId: null,
+          ...item, dimension: "validity", affectedRows: 1, totalRows: 10,
+          affectedPercentage: 10, examples: [], evidence: {}, fingerprint: item.issueType,
+        },
+      });
+    }
+
+    const filtered = await request(app)
+      .get(`/projects/${project.id}/versions/${version.id}/issues?severity=high&search=email`);
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.issues).toHaveLength(1);
+    expect(filtered.body.issues[0]?.issueType).toBe("invalid_email");
+    expect(filtered.body.totalCount).toBe(1);
+    expect(filtered.body.totalCountAll).toBe(2); // both severity levels match the search
+    expect(filtered.body.severityCounts).toMatchObject({ high: 1, medium: 1 });
+  });
+
+  it("rejects unsupported severity filters", async () => {
+    const { project, version } = await seedFullVersion();
+    const res = await request(app)
+      .get(`/projects/${project.id}/versions/${version.id}/issues?severity=urgent`);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_FAILED");
   });
 
   it("falls back to default pagination for a malformed page param rather than erroring", async () => {
@@ -233,6 +270,19 @@ describe("GET /projects/:projectId/versions/:versionId/issues", () => {
 });
 
 describe("GET /projects/:projectId/versions/:versionId/relationships", () => {
+  it("returns the saved profile mode for the relationship diagnostics UI", async () => {
+    const { project, version } = await seedFullVersion();
+    await db.datasetVersion.update({
+      where: { id: version.id },
+      data: { label: "FAST PREVIEW - sampled profile" },
+    });
+
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.profileMode).toBe("fast");
+  });
+
   it("returns relationships with resolved parent/child table and column names", async () => {
     const { project, version, relationship } = await seedFullVersion();
     const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
@@ -260,6 +310,148 @@ describe("GET /projects/:projectId/versions/:versionId/relationships", () => {
     const otherProject = await db.project.create({ data: { name: "Other" } });
     const res = await request(app).get(`/projects/${otherProject.id}/versions/${version.id}/relationships`);
     expect(res.status).toBe(404);
+  });
+});
+
+describe("GET /projects/:projectId/versions/:versionId/relationships primary key candidates", () => {
+  it("returns persisted candidate status, confidence and rejection evidence", async () => {
+    const { project, version, idColumn } = await seedFullVersion();
+    const column = db._fake.columns.get(idColumn.id);
+    Object.assign(column, {
+      isPkCandidate: true,
+      pkConfidence: 1,
+      pkCandidateEvidence: {
+        candidate_status: "primary_key_candidate",
+        is_reference_key_candidate: true,
+        rejection_reasons: [],
+        distinct_count: 30,
+        duplicate_rows_count: 0,
+        missing_percentage: 0,
+      },
+    });
+
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.primaryKeyCandidates).toContainEqual(expect.objectContaining({
+      tableName: "customers",
+      columnName: "id",
+      candidateStatus: "primary_key_candidate",
+      isPrimaryKeyCandidate: true,
+      isReferenceKeyCandidate: true,
+      confidence: 1,
+      rejectionReasons: [],
+    }));
+  });
+});
+
+describe("GET /projects/:projectId/versions/:versionId/relationships many-to-many summaries", () => {
+  it("returns deduplicated bridge summaries stored in relationship evidence", async () => {
+    const group = {
+      id: "author_books|authors.author_id.author_id|books.book_id.book_id",
+      relationship_type: "many_to_many",
+      left_parent_table: "authors",
+      right_parent_table: "books",
+      bridge_table: "author_books",
+      complete_pair_rows: 60,
+      distinct_pair_count: 60,
+    };
+    const { project, version } = await seedFullVersion("one_to_many", [group]);
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.manyToManyRelationships).toEqual([group]);
+  });
+});
+
+describe("GET /projects/:projectId/versions/:versionId/relationships cardinality", () => {
+  it("returns one-to-many when child keys repeat", async () => {
+    const { project, version } = await seedFullVersion("one_to_many");
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+    expect(res.status).toBe(200);
+    expect(res.body.relationships[0]?.cardinality).toBe("one-to-many");
+  });
+
+  it("returns one-to-one when child keys are unique", async () => {
+    const { project, version } = await seedFullVersion("one_to_one");
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+    expect(res.status).toBe(200);
+    expect(res.body.relationships[0]?.cardinality).toBe("one-to-one");
+  });
+
+  it("does not invent a cardinality when the stored evidence is missing", async () => {
+    const { project, version } = await seedFullVersion(null);
+    const res = await request(app).get(`/projects/${project.id}/versions/${version.id}/relationships`);
+    expect(res.status).toBe(200);
+    expect(res.body.relationships[0]?.cardinality).toBe("unknown");
+  });
+});
+
+describe("PATCH /projects/:projectId/versions/:versionId/relationships/:relationshipId/status", () => {
+  it("persists a user's confirmation for a relationship in the selected version", async () => {
+    const { project, version, relationship } = await seedFullVersion();
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/${relationship.id}/status`)
+      .send({ status: "confirmed" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ relationshipId: relationship.id, status: "confirmed", qualityScoreRefreshed: true });
+    expect(db._fake.relationships[0]?.status).toBe("confirmed");
+    expect(db._fake.qualityScores[0]?.referentialIntegrity).toBe(95);
+  });
+
+  it("persists rejection without deleting the inferred evidence", async () => {
+    const { project, version, relationship } = await seedFullVersion();
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/${relationship.id}/status`)
+      .send({ status: "rejected" });
+
+    expect(res.status).toBe(200);
+    expect(db._fake.relationships).toHaveLength(1);
+    expect(db._fake.relationships[0]?.status).toBe("rejected");
+    expect(db._fake.qualityScores[0]?.referentialIntegrity).toBeNull();
+  });
+
+  it("rejects unsupported status values", async () => {
+    const { project, version, relationship } = await seedFullVersion();
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/${relationship.id}/status`)
+      .send({ status: "maybe" });
+
+    expect(res.status).toBe(400);
+    expect(db._fake.relationships[0]?.status).toBe("inferred");
+  });
+
+  it("does not update a relationship through a different project or version", async () => {
+    const { version, relationship } = await seedFullVersion();
+    const otherProject = await db.project.create({ data: { name: "Other" } });
+    const res = await request(app)
+      .patch(`/projects/${otherProject.id}/versions/${version.id}/relationships/${relationship.id}/status`)
+      .send({ status: "confirmed" });
+
+    expect(res.status).toBe(404);
+    expect(db._fake.relationships[0]?.status).toBe("inferred");
+  });
+
+  it("returns 404 when the relationship ID is not part of the selected version", async () => {
+    const { project, version } = await seedFullVersion();
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/not-found/status`)
+      .send({ status: "confirmed" });
+
+    expect(res.status).toBe(404);
+  });
+
+  it("does not allow reviewing relationships before profiling is complete", async () => {
+    const project = await db.project.create({ data: { name: "Pending" } });
+    const version = await db.datasetVersion.create({
+      data: { projectId: project.id, versionNumber: 1, status: "profiling" },
+    });
+    const res = await request(app)
+      .patch(`/projects/${project.id}/versions/${version.id}/relationships/unknown/status`)
+      .send({ status: "confirmed" });
+
+    expect(res.status).toBe(409);
   });
 });
 

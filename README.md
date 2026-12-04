@@ -60,9 +60,10 @@ From the repository root:
 docker compose up --build
 ```
 
-The services are:
-- Node API: http://localhost:8000
-- Python profiler: http://localhost:8001
+Compose starts PostgreSQL, applies checked-in Prisma migrations through a one-shot `migrate` service, and then starts the API, profiler and production-built web frontend. Open the website at http://localhost:5173. The service endpoints are:
+- Web frontend: http://localhost:5173
+- Node API (direct diagnostics): http://localhost:8000
+- Python profiler (direct diagnostics): http://localhost:8001
 - PostgreSQL: the host port configured in `docker-compose.yml`
 
 Check API liveness at http://localhost:8000/health and readiness at http://localhost:8000/health/ready.
@@ -79,14 +80,84 @@ npm run dev
 
 Open http://localhost:5173. Vite proxies frontend API requests from `/api` to the Node API at `http://localhost:8000`.
 
+
+### Windows PowerShell setup
+
+Prerequisites:
+- Git
+- Docker Desktop configured to use Linux containers, with Docker Compose v2
+- Node.js 24.x (the Node API declares `>=24 <25`)
+- Python 3.12 if you want to run the profiler tests directly on Windows
+
+From the repository root in PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
+
+Keep this terminal open. In a second PowerShell window, start the frontend:
+
+```powershell
+Set-Location frontend
+npm ci
+npm run dev
+```
+
+Open http://localhost:5173. The API and profiler run in Docker; PostgreSQL remains on the Compose network. Use `db:5432` for service-to-service database connections, not `localhost:5432`.
+
+To run the Python profiler tests directly on Windows:
+
+```powershell
+Set-Location backend/python-engine
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+python -m pytest -q
+```
+
+If PowerShell blocks virtual-environment activation, either use the current-session policy command below (only if permitted by your machine's policy) or invoke the environment's Python executable directly:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+Open a new PowerShell window at the repository root before running the following API checks (with Node.js 24.x):
+
+```powershell
+Set-Location backend/node-api
+npm ci
+npx prisma generate
+npm run build
+npm test
+npm run lint
+```
+
+Open another PowerShell window at the repository root to build-check the frontend separately:
+
+```powershell
+Set-Location frontend
+npm ci
+npm run build
+```
+
+The `windows-developer-check` job in `.github/workflows/validate.yml` runs the clean Windows Node API install/build/test/lint, frontend install/build, Prisma generation and Python install/test steps. Docker Desktop itself and the full Compose runtime are not available in that hosted Windows job, so verify `docker compose up --build` on the target Windows machine before relying on it. If Docker Desktop, Node, or Python reports a version/platform error, capture the exact output before changing dependencies or lockfiles.
+
 ## Main application capabilities
 
 - Multi-file CSV upload, validation and profiling.
 - Optional image ZIP analysis for exact duplicates, visually similar images, corrupted files, low resolution and blur heuristics. Users can select exact duplicate copies and download a cleaned ZIP without modifying the original archive.
 - Column statistics, data quality issues and quality scoring.
 - Dataset version history and structural schema-drift comparison.
-- Cross-table relationship inference with confidence, overlap and orphan evidence.
-- Relationship Graph View, Table View and an evidence inspector.
+- Full-source primary-key and reference-key candidate diagnostics with duplicate, missing, uniqueness, sample-size and rejection evidence; nullable unique keys are not mislabeled as strict primary keys.
+- Cross-table relationship inference with exact matching first, collision-safe whitespace/case normalization when needed, leading-zero preservation, parent-key uniqueness checks, confidence margins and explicit uncertainty reasons.
+- Ordered 2–3 column composite foreign-key inference with full-parent tuple uniqueness, exact tuple containment, partial-null handling, leading-zero preservation and explicit competing-parent ambiguity evidence. Inference remains advisory and never creates database constraints.
+- Per-relationship evidence separating distinct orphan values, orphan rows, non-null child rows, null/empty/whitespace counts, matched rows and referential-integrity ratios.
+- Many-to-many detection through verified bridge tables, including composite bridge-key candidate evidence and bidirectional cardinality checks.
+- Relationship Graph View, Table View, server-side issue search/severity filters, paginated issue review and an evidence inspector.
+- Human confirm/reject actions persisted per dataset version; recomputation preserves review decisions. Weak/ambiguous inferred links are excluded from referential-integrity scoring until explicitly confirmed.
 - Account registration and sign-in with hashed passwords and signed HttpOnly session cookies when authentication is enabled.
 - A private default workspace for each newly registered account.
 - Project-scoped document indexing and AI chat using hybrid vector and keyword retrieval, optional reranking, read-only dataset tools and source citations.
@@ -98,7 +169,7 @@ Open http://localhost:5173. Vite proxies frontend API requests from `/api` to th
 - Image ZIP analysis: `POST /images/analyze` (multipart field `archive`; returns image metadata, SHA-256 duplicate groups, pHash similarity pairs and quality findings)
 - Cleaned image ZIP: `POST /images/clean` (multipart fields `archive` and JSON `removePaths`; accepts only selected exact duplicate copies and returns a new ZIP)
 - Project metadata: `GET /projects/:projectId` and `GET /projects/:projectId/versions`
-- Version data: tables, issues, relationships and quality score endpoints under `/projects/:projectId/versions/:versionId`
+- Version data: tables, issues, relationships and quality score endpoints under `/projects/:projectId/versions/:versionId`. The issues endpoint supports server-side `severity` and `search` query filters and returns global severity counts and pagination metadata.
 - Knowledge document indexing: `POST /projects/:projectId/knowledge`
 - AI chat: `POST /projects/:projectId/ai/chat` or `POST /projects/:projectId/ai/chat/stream`
 - Node orchestrates persistence and calls the Python profiler at `POST /internal/profile/tables`. Python performs profiling and relationship inference; Node persists the returned results in PostgreSQL.
@@ -110,6 +181,11 @@ Open http://localhost:5173. Vite proxies frontend API requests from `/api` to th
 - The frontend stores the active project and dataset-version selection in browser local storage. These IDs are not authorization credentials; the API must enforce authentication and project ownership on every protected request.
 - Email verification, password reset/recovery, multi-factor authentication, organization roles, invitations and audit-log screens are not implemented.
 - The current IP-based authentication limiter is held in API process memory and resets when the API restarts. A shared rate-limit store is needed for multi-instance deployments.
+- Relationship inference normally requires at least 20 distinct parent-key values and retains a 50% distinct-value containment floor. A conservative 3–19-value lookup exception requires at least 20 child rows, exact type compatibility, very high column-name similarity and 100% exact containment; these candidates remain weak and require manual confirmation. Coincidental overlap remains possible, and confidence is a heuristic, not a calibrated probability.
+- Composite key candidates are currently reported for verified many-to-many bridge pairs. General composite foreign-key inference between arbitrary parent/child tables is not implemented.
+- Relationship accuracy CI uses checked-in synthetic clean, dirty and schema-drift fixtures. These metrics are regression evidence, not a claim of production accuracy. A representative Olist dataset has not been benchmarked in this repository session.
+- The CI benchmark compares the feature branch with `main` on the same synthetic fixture. Python-traced memory is not process RSS and may omit native Pandas/NumPy buffers.
+- Knowledge indexing is capped at 250 chunks per document by default to bound synchronous provider work; split larger documents before indexing.
 - Production deployment requires HTTPS, secure cookie settings, monitoring, a shared rate limiter where applicable, and a security review. Do not expose the local preview mode with `AUTH_ENABLED=false` to the public internet.
 - RAG citations and similarity scores are evidence aids, not guarantees of correctness. Verify important conclusions against the source documents and dataset.
 
@@ -130,7 +206,7 @@ npm test
 npm run build
 ```
 
-See [docs/architecture.md](docs/architecture.md), [docs/authentication.md](docs/authentication.md) and [backend/node-api/src/modules/ai/README.md](backend/node-api/src/modules/ai/README.md) for architecture, account security and RAG implementation details.
+See [docs/architecture.md](docs/architecture.md), [docs/authentication.md](docs/authentication.md), [docs/relationship-accuracy.md](docs/relationship-accuracy.md) and [backend/node-api/src/modules/ai/README.md](backend/node-api/src/modules/ai/README.md) for architecture, account security, relationship evaluation and RAG implementation details.
 
 
 ### Benchmark relationship inference

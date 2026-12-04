@@ -17,7 +17,9 @@ entirely Node's responsibility (Phase 2 Slice C).
 
 from __future__ import annotations
 
+import csv
 import io
+from collections import defaultdict
 from time import perf_counter
 from typing import Literal, Optional
 
@@ -29,7 +31,7 @@ from app import _vendor_path  # noqa: F401  (must run before importing datasage_
 from datasage_profiler.engine import DataProfiler
 
 from app.adapters.phase1_adapter import aggregate_profile_result
-from app.relationships.inference import infer_relationships
+from app.relationships.inference import analyze_primary_key_candidates, infer_many_to_many_relationships, infer_relationships
 from app.logging_config import logger
 
 router = APIRouter()
@@ -84,6 +86,9 @@ class ColumnProfileSummary(BaseModel):
     nullPercentage: float
     distinctCount: int
     uniquenessRatio: Optional[float]  # None when non_null_count is 0 — avoids a divide-by-zero
+    nonNullCount: int
+    emptyStringCount: int = 0
+    whitespaceOnlyCount: int = 0
 
 
 class TableProfileSummary(BaseModel):
@@ -92,6 +97,34 @@ class TableProfileSummary(BaseModel):
     profiledRowCount: int
     columnCount: int
     columns: list[ColumnProfileSummary]
+
+
+class PrimaryKeyCandidatePayload(BaseModel):
+    table_name: str
+    column_name: str
+    candidate_status: str
+    is_primary_key_candidate: bool
+    is_reference_key_candidate: bool
+    is_small_lookup_candidate: bool
+    review_notes: list[str]
+    confidence: float
+    confidence_semantics: str
+    inferred_type: str
+    row_count: int
+    non_missing_count: int
+    distinct_count: int
+    uniqueness_ratio: float
+    null_count: int
+    empty_string_count: int
+    whitespace_only_count: int
+    missing_count: int
+    missing_percentage: float
+    duplicate_key_values_count: int
+    duplicate_rows_count: int
+    rejection_reasons: list[str]
+    statistics_source: str
+    type_inference_source: str
+    profile_mode: Literal["fast", "full"]
 
 
 class RelationshipPayload(BaseModel):
@@ -106,6 +139,8 @@ class RelationshipPayload(BaseModel):
     parent_column: str
     child_table: str
     child_column: str
+    parent_columns: list[str] = Field(default_factory=list)
+    child_columns: list[str] = Field(default_factory=list)
     confidence: float
     confidence_band: str
     status: str
@@ -126,6 +161,8 @@ class ProfileTablesResponse(BaseModel):
     findings: list[FindingPayload]
     aggregatedIssues: list[AggregatedIssuePayload]
     relationships: list[RelationshipPayload]
+    manyToManyRelationships: list[dict] = Field(default_factory=list)
+    primaryKeyCandidates: list[PrimaryKeyCandidatePayload] = Field(default_factory=list)
 
 
 class ProfileRelationshipsRequest(BaseModel):
@@ -138,20 +175,87 @@ class ProfileRelationshipsResponse(BaseModel):
     status: Literal["relationships_inferred"]
     tableCount: int
     relationships: list[RelationshipPayload]
+    manyToManyRelationships: list[dict] = Field(default_factory=list)
+    primaryKeyCandidates: list[PrimaryKeyCandidatePayload] = Field(default_factory=list)
+
+
+def _remove_truly_empty_csv_records(csv_content: str) -> str:
+    """Remove only physically empty records, matching Node's skip_empty_lines.
+
+    A lightweight quote-aware line scan preserves whitespace-only records and
+    blank lines inside quoted multiline fields. Pandas then performs the actual
+    CSV parsing with its fast C engine.
+    """
+    source = io.StringIO(csv_content, newline="")
+    filtered = io.StringIO()
+    in_quotes = False
+    field_start = True
+
+    for line in source:
+        if not in_quotes and line.rstrip(chr(13) + chr(10)) == "":
+            continue
+        filtered.write(line)
+
+        index = 1 if line.startswith(chr(0xFEFF)) else 0
+        while index < len(line):
+            char = line[index]
+            if in_quotes:
+                if char == '"':
+                    if index + 1 < len(line) and line[index + 1] == '"':
+                        index += 2
+                        continue
+                    in_quotes = False
+            elif char == ",":
+                field_start = True
+            elif char == '"' and field_start:
+                in_quotes = True
+                field_start = False
+            elif char in (chr(13), chr(10)):
+                field_start = True
+            else:
+                field_start = False
+            index += 1
+
+    return filtered.getvalue()
 
 
 def _load_csv_string(csv_content: str) -> pd.DataFrame:
-    """Matches Phase 1's own io.py reading convention exactly: every cell
-    read as a raw string, with pandas' automatic NA detection disabled.
-    Getting this wrong (e.g. letting pandas coerce "NA"/"" to NaN on load)
-    would silently break Phase 1's own null-vs-empty-string distinction
-    before its detectors ever see the data."""
-    return pd.read_csv(
-        io.StringIO(csv_content),
+    """Read every CSV value as text while preserving blank-value categories.
+
+    Node's csv-parse skips only truly empty records. Pandas' default blank-line
+    skipping also drops whitespace-only records, so remove only true empty
+    records with a quote-aware scan and delegate the heavy parse to Pandas'
+    C engine. Quoted empty fields and whitespace-only values remain distinct.
+    """
+    normalized_csv = _remove_truly_empty_csv_records(csv_content)
+    header = next(csv.reader(io.StringIO(normalized_csv, newline="")), [])
+    if header:
+        header[0] = header[0].lstrip("\ufeff")
+    header_positions: dict[str, list[int]] = defaultdict(list)
+    for position, name in enumerate(header):
+        header_positions[name].append(position)
+
+    frame = pd.read_csv(
+        io.StringIO(normalized_csv),
         dtype=str,
         keep_default_na=False,
         na_filter=False,
+        skip_blank_lines=False,
+        engine="c",
     )
+    # Pandas safely mangles duplicate headers (for example, id -> id.1).
+    # Retain the original header positions as metadata so the profiler can
+    # report the source defect without creating duplicate DataFrame labels.
+    frame.attrs["original_headers"] = header
+    frame.attrs["duplicate_headers"] = [
+        {"name": name, "positions": positions}
+        for name, positions in header_positions.items()
+        if name and len(positions) > 1
+    ]
+    frame.attrs["empty_header_positions"] = [
+        position for position, name in enumerate(header) if not name.strip()
+    ]
+    return frame
 
 
 @router.post("/internal/profile/tables", response_model=ProfileTablesResponse)
@@ -217,13 +321,17 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
     # Use sampled candidate statistics, but validate key containment against
     # every source row so independent samples cannot create false negatives.
     relationships = infer_relationships(loaded_tables, result.tables)
+    many_to_many_relationships = infer_many_to_many_relationships(loaded_tables, relationships)
+    primary_key_candidates = analyze_primary_key_candidates(loaded_tables, result.tables, payload.profileMode)
     related_at = perf_counter()
     logger.info(
-        "profile computation complete mode=%s tables=%d findings=%d relationships=%d load_ms=%.1f profile_ms=%.1f adapter_ms=%.1f relationships_ms=%.1f total_ms=%.1f",
+        "profile computation complete mode=%s tables=%d findings=%d relationships=%d many_to_many=%d primary_key_candidates=%d load_ms=%.1f profile_ms=%.1f adapter_ms=%.1f relationships_ms=%.1f total_ms=%.1f",
         payload.profileMode,
         len(tables),
         finding_count,
         len(relationships),
+        len(many_to_many_relationships),
+        len(primary_key_candidates),
         (loaded_at - started) * 1000,
         (profiled_at - loaded_at) * 1000,
         (adapted_at - profiled_at) * 1000,
@@ -243,10 +351,13 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
                     inferredType=cp.inferred_type,
                     nullCount=cp.null_count,
                     nullPercentage=cp.null_percentage,
+                    nonNullCount=cp.non_null_count,
                     distinctCount=cp.unique_count,
                     uniquenessRatio=(
                         cp.unique_count / cp.non_null_count if cp.non_null_count > 0 else None
                     ),
+                    emptyStringCount=cp.empty_string_count,
+                    whitespaceOnlyCount=cp.whitespace_only_count,
                 )
                 for cp in dp.columns
             ],
@@ -273,6 +384,8 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
                 parent_column=r.parent_column,
                 child_table=r.child_table,
                 child_column=r.child_column,
+                parent_columns=list(r.parent_columns or (r.parent_column,)),
+                child_columns=list(r.child_columns or (r.child_column,)),
                 confidence=r.confidence,
                 confidence_band=r.confidence_band,
                 status="inferred",
@@ -293,6 +406,11 @@ def post_profile_tables(payload: ProfileTablesRequest) -> ProfileTablesResponse:
                 },
             )
             for r in relationships
+        ],
+        manyToManyRelationships=many_to_many_relationships,
+        primaryKeyCandidates=[
+            PrimaryKeyCandidatePayload(**candidate)
+            for candidate in primary_key_candidates
         ],
     )
 
@@ -315,6 +433,8 @@ def post_profile_relationships(payload: ProfileRelationshipsRequest) -> ProfileR
     }
     result = DataProfiler().profile(profiled_tables)
     relationships = infer_relationships(source_tables, result.tables)
+    many_to_many_relationships = infer_many_to_many_relationships(source_tables, relationships)
+    primary_key_candidates = analyze_primary_key_candidates(source_tables, result.tables)
     elapsed_ms = (perf_counter() - started) * 1000
     logger.info(
         "relationship rebuild complete tables=%d source_rows=%d profiled_rows=%d relationships=%d elapsed_ms=%.1f",
@@ -333,6 +453,8 @@ def post_profile_relationships(payload: ProfileRelationshipsRequest) -> ProfileR
                 parent_column=r.parent_column,
                 child_table=r.child_table,
                 child_column=r.child_column,
+                parent_columns=list(r.parent_columns or (r.parent_column,)),
+                child_columns=list(r.child_columns or (r.child_column,)),
                 confidence=r.confidence,
                 confidence_band=r.confidence_band,
                 status="inferred",
@@ -353,5 +475,10 @@ def post_profile_relationships(payload: ProfileRelationshipsRequest) -> ProfileR
                 },
             )
             for r in relationships
+        ],
+        manyToManyRelationships=many_to_many_relationships,
+        primaryKeyCandidates=[
+            PrimaryKeyCandidatePayload(**candidate)
+            for candidate in primary_key_candidates
         ],
     )

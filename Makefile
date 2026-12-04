@@ -41,7 +41,7 @@ down:
 	docker compose down
 
 migrate:
-	docker compose exec api npx prisma migrate dev --name init
+	docker compose run --rm --build migrate npx prisma migrate deploy
 
 # ── tests ────────────────────────────────────────────────────────────────
 

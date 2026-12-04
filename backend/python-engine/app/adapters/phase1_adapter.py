@@ -40,6 +40,11 @@ class AdapterMappingError(ValueError):
 _DIMENSION_BY_ISSUE_TYPE: dict[str, str] = {
     "duplicate_full_record": "uniqueness",
     "duplicate_candidate_key": "uniqueness",
+    "duplicate_column": "uniqueness",
+    "duplicate_column_name": "consistency",
+    "empty_column_name": "consistency",
+    "empty_column": "completeness",
+    "constant_column": "consistency",
     "invalid_numeric": "validity",
     "invalid_date": "validity",
     "mixed_type": "validity",
@@ -50,6 +55,7 @@ _DIMENSION_BY_ISSUE_TYPE: dict[str, str] = {
     "casing_inconsistency": "consistency",
     "inconsistent_categorical_value": "consistency",
     "empty_string": "completeness",
+    "whitespace_only": "completeness",
     "required_field_missing": "completeness",
 }
 

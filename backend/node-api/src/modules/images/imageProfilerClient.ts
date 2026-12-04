@@ -47,40 +47,62 @@ function isImageAnalysisResult(value: unknown): value is ImageAnalysisResult {
 
 function createArchiveForm(buffer: Buffer, filename: string): FormData {
   const form = new FormData();
-  form.append(
-    "file",
-    new Blob([new Uint8Array(buffer)], { type: "application/zip" }),
-    filename
-  );
+  form.append("file", new Blob([new Uint8Array(buffer)], { type: "application/zip" }), filename);
   return form;
 }
 
-async function requestProfiler(path: string, form: FormData): Promise<Response> {
+/**
+ * The image service can take several minutes for large, bounded archives.
+ * Keep its timeout active until the caller has consumed and validated the
+ * complete response body: fetch() resolves when headers arrive, not when the
+ * JSON/ZIP payload has finished downloading.
+ */
+async function requestProfiler<T>(
+  endpoint: string,
+  form: FormData,
+  consume: (response: Response, signal: AbortSignal) => Promise<T>
+): Promise<T> {
   const timeoutMs = Math.max(config.PROFILER_TIMEOUT_MS, 300_000);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    return await fetch(`${config.PROFILER_BASE_URL}${path}`, {
-      method: "POST",
-      body: form,
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
-      throw Errors.profilerTimeout(timeoutMs, err);
+    let response: Response;
+    try {
+      response = await fetch(`${config.PROFILER_BASE_URL}${endpoint}`, {
+        method: "POST",
+        body: form,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        throw Errors.profilerTimeout(timeoutMs, err);
+      }
+      throw Errors.profilerUnavailable(err);
     }
-    throw Errors.profilerUnavailable(err);
+
+    try {
+      return await consume(response, controller.signal);
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        throw Errors.profilerTimeout(timeoutMs, err);
+      }
+      throw err;
+    }
   } finally {
     clearTimeout(timeout);
   }
 }
 
-async function readError(response: Response): Promise<string> {
-  const body: unknown = await response.json().catch((err) => {
+async function readError(response: Response, signal: AbortSignal): Promise<string> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (err) {
+    if (signal.aborted || (err instanceof Error && err.name === "AbortError")) throw err;
     logger.warn({ err }, "Image profiler returned a non-JSON error response");
-    return null;
-  });
+    body = null;
+  }
   if (body && typeof body === "object" && "detail" in body) {
     return String((body as { detail: unknown }).detail);
   }
@@ -91,24 +113,29 @@ export async function profileImageArchive(
   buffer: Buffer,
   filename: string
 ): Promise<ImageAnalysisResult> {
-  const response = await requestProfiler(
+  return requestProfiler(
     "/internal/profile/images",
-    createArchiveForm(buffer, filename)
+    createArchiveForm(buffer, filename),
+    async (response, signal) => {
+      if (response.status === 501) throw Errors.profilerNotImplemented();
+      if (response.status >= 500) throw Errors.profilerError(response.status);
+      if (!response.ok) throw Errors.profilerBadResponse(await readError(response, signal));
+
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch (err) {
+        if (signal.aborted || (err instanceof Error && err.name === "AbortError")) throw err;
+        logger.warn({ err }, "Image profiler returned invalid JSON");
+        body = null;
+      }
+      if (!isImageAnalysisResult(body)) {
+        logger.warn({ body }, "Image profiler returned an unexpected analysis response");
+        throw Errors.profilerBadResponse("Image-analysis response did not match its contract.");
+      }
+      return body;
+    }
   );
-
-  if (response.status === 501) throw Errors.profilerNotImplemented();
-  if (response.status >= 500) throw Errors.profilerError(response.status);
-  if (!response.ok) throw Errors.profilerBadResponse(await readError(response));
-
-  const body: unknown = await response.json().catch((err) => {
-    logger.warn({ err }, "Image profiler returned invalid JSON");
-    return null;
-  });
-  if (!isImageAnalysisResult(body)) {
-    logger.warn({ body }, "Image profiler returned an unexpected analysis response");
-    throw Errors.profilerBadResponse("Image-analysis response did not match its contract.");
-  }
-  return body;
 }
 
 export async function cleanImageArchive(
@@ -116,22 +143,28 @@ export async function cleanImageArchive(
   filename: string,
   removePaths: string[]
 ): Promise<Buffer> {
-  const form = createArchiveForm(buffer, filename);
-  form.append("remove_paths", JSON.stringify(removePaths));
-  const response = await requestProfiler("/internal/profile/images/clean", form);
+  return requestProfiler(
+    "/internal/profile/images/clean",
+    (() => {
+      const form = createArchiveForm(buffer, filename);
+      form.append("remove_paths", JSON.stringify(removePaths));
+      return form;
+    })(),
+    async (response, signal) => {
+      if (response.status === 501) throw Errors.profilerNotImplemented();
+      if (response.status >= 500) throw Errors.profilerError(response.status);
+      if (!response.ok) throw Errors.profilerBadResponse(await readError(response, signal));
 
-  if (response.status === 501) throw Errors.profilerNotImplemented();
-  if (response.status >= 500) throw Errors.profilerError(response.status);
-  if (!response.ok) throw Errors.profilerBadResponse(await readError(response));
+      const contentType = response.headers.get("content-type") || "";
+      if (!contentType.toLowerCase().includes("application/zip")) {
+        throw Errors.profilerBadResponse("Cleaned archive response was not a ZIP file.");
+      }
 
-  const contentType = response.headers.get("content-type") || "";
-  if (!contentType.toLowerCase().includes("application/zip")) {
-    throw Errors.profilerBadResponse("Cleaned archive response was not a ZIP file.");
-  }
-
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length === 0) {
-    throw new AppError(ErrorCode.PROFILER_BAD_RESPONSE, "The image service returned an empty cleaned archive.");
-  }
-  return bytes;
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (bytes.length === 0) {
+        throw new AppError(ErrorCode.PROFILER_BAD_RESPONSE, "The image service returned an empty cleaned archive.");
+      }
+      return bytes;
+    }
+  );
 }

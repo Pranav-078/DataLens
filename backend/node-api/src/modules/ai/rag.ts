@@ -30,6 +30,70 @@ export interface RetrievalEvaluation {
 }
 
 /**
+ * Resolve persisted ordered relationship component IDs to display names.
+ * Legacy single-column rows have an empty JSON array and fall back to their
+ * singular foreign-key column ID/name. Missing component IDs remain visible
+ * as explicit placeholders instead of silently truncating the composite key.
+ */
+export function resolveOrderedColumnNames(
+  orderedIds: unknown,
+  legacyId: string,
+  legacyName: string,
+  namesById: ReadonlyMap<string, string>,
+): string[] {
+  const ids = Array.isArray(orderedIds) &&
+    orderedIds.length > 0 &&
+    orderedIds.every((id): id is string => typeof id === "string" && id.length > 0)
+    ? orderedIds
+    : [legacyId];
+  return ids.map(id => namesById.get(id) ?? (
+    id === legacyId ? legacyName : `[missing column: ${id}]`
+  ));
+}
+
+/**
+ * Run asynchronous work with a fixed upper bound on in-flight operations.
+ * Results retain input order. Once a mapper fails, no new work is scheduled;
+ * already-running operations are awaited before the original error is rethrown.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R> | R,
+): Promise<R[]> {
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new Error("concurrency must be a positive integer.");
+  }
+  if (items.length === 0) return [];
+
+  const results = new Array<R>(items.length);
+  const workerCount = Math.min(items.length, concurrency);
+  let nextIndex = 0;
+  let failed = false;
+  let firstError: unknown;
+
+  const worker = async (): Promise<void> => {
+    while (!failed) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await mapper(items[index]!, index);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          firstError = error;
+        }
+        return;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (failed) throw firstError;
+  return results;
+}
+
+/**
  * Split text on paragraph/line boundaries where possible. Markdown headings
  * are carried into chunk metadata so retrieved evidence can be located later.
  * PDF extraction currently returns a text stream, so pageNumber remains null
@@ -137,6 +201,47 @@ export function applyRerankOrder<T extends { id: string }>(
     if (!seen.has(candidate.id)) ordered.push(candidate);
   }
   return ordered;
+}
+
+/** Replace model-generated document markers that do not exist in this turn's sources. */
+export function sanitizeCitationMarkers(answer: string, sourceCount: number): string {
+  return answer.replace(/\[D([^\]\r\n]{0,64})\]/g, (marker, rawIndex: string) => {
+    if (!/^\d+$/.test(rawIndex)) return "[unverified citation]";
+    const index = Number(rawIndex);
+    return Number.isSafeInteger(index) && index >= 1 && index <= sourceCount
+      ? marker
+      : "[unverified citation]";
+  });
+}
+
+/**
+ * Streaming-safe citation validation. Incomplete citation suffixes are held
+ * until the next chunk so split markers cannot bypass source validation.
+ */
+export class CitationMarkerSanitizer {
+  private pending = "";
+
+  constructor(private readonly sourceCount: number) {}
+
+  push(chunk: string): string {
+    const combined = this.pending + chunk;
+    const markerStart = combined.lastIndexOf("[D");
+    if (markerStart >= 0 && combined.indexOf("]", markerStart) < 0 &&
+        combined.length - markerStart <= 128) {
+      this.pending = combined.slice(markerStart);
+      return sanitizeCitationMarkers(combined.slice(0, markerStart), this.sourceCount);
+    }
+    this.pending = "";
+    return sanitizeCitationMarkers(combined, this.sourceCount);
+  }
+
+  finish(): string {
+    const tail = this.pending.startsWith("[D")
+      ? "[unverified citation]"
+      : sanitizeCitationMarkers(this.pending, this.sourceCount);
+    this.pending = "";
+    return tail;
+  }
 }
 
 export function evaluateRetrieval(

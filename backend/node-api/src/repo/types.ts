@@ -63,14 +63,28 @@ export interface DatasetColumnRow extends IdRow {
   inferredType: string | null;
   isPkCandidate?: boolean;
   pkConfidence?: number | null;
+  pkCandidateEvidence?: Record<string, unknown> | null;
 }
 
 export interface ColumnStatisticsRow {
   columnId: string;
   nullCount: number;
+  nonMissingCount?: number;
+  emptyStringCount?: number;
+  whitespaceOnlyCount?: number;
   nullPercentage: number;
   distinctCount: number;
   uniquenessRatio: number;
+}
+
+export interface QualityIssueWhereInput {
+  versionId: string;
+  severity?: string;
+  OR?: Array<{
+    title?: { contains: string; mode: "insensitive" };
+    description?: { contains: string; mode: "insensitive" };
+    issueType?: { contains: string; mode: "insensitive" };
+  }>;
 }
 
 export interface QualityIssueRow extends IdRow {
@@ -97,6 +111,8 @@ export interface InferredRelationshipRow extends IdRow {
   parentColumnId: string;
   childTableId: string;
   childColumnId: string;
+  parentColumnIds?: string[] | null;
+  childColumnIds?: string[] | null;
   confidence: number;
   confidenceBand: string;
   status: string;
@@ -175,14 +191,48 @@ export interface CreateDatasetColumnInput {
   columnName: string;
   ordinalPosition: number;
   inferredType: string | null;
+  isPkCandidate?: boolean;
+  pkConfidence?: number | null;
+  pkCandidateEvidence?: Record<string, unknown>;
 }
 
 export interface CreateColumnStatisticsInput {
   columnId: string;
   nullCount: number;
+  nonMissingCount: number;
+  emptyStringCount: number;
+  whitespaceOnlyCount: number;
   nullPercentage: number;
   distinctCount: number;
   uniquenessRatio: number;
+}
+
+export interface PrimaryKeyCandidateInput {
+  table_name: string;
+  column_name: string;
+  candidate_status: string;
+  is_primary_key_candidate: boolean;
+  is_reference_key_candidate: boolean;
+  is_small_lookup_candidate: boolean;
+  review_notes: string[];
+  confidence: number;
+  confidence_semantics: string;
+  inferred_type: string;
+  row_count: number;
+  non_missing_count: number;
+  distinct_count: number;
+  uniqueness_ratio: number;
+  null_count: number;
+  empty_string_count: number;
+  whitespace_only_count: number;
+  missing_count: number;
+  missing_percentage: number;
+  duplicate_key_values_count: number;
+  duplicate_rows_count: number;
+  rejection_reasons: string[];
+  statistics_source: string;
+  type_inference_source: string;
+  profile_mode: "fast" | "full";
 }
 
 export interface CreateQualityIssueInput {
@@ -208,6 +258,8 @@ export interface CreateInferredRelationshipInput {
   parentColumnId: string;
   childTableId: string;
   childColumnId: string;
+  parentColumnIds: string[];
+  childColumnIds: string[];
   confidence: number;
   confidenceBand: string;
   status: string;
@@ -288,12 +340,16 @@ export interface ProfilingDb {
       take: number;
       orderBy: { createdAt: "desc" };
     }): Promise<QualityIssueRow[]>;
-    count(args: { where: { versionId: string } }): Promise<number>;
+    count(args: { where: QualityIssueWhereInput }): Promise<number>;
   };
   inferredRelationship: {
     create(args: { data: CreateInferredRelationshipInput }): Promise<IdRow>;
     findMany(args: { where: { versionId: string } }): Promise<InferredRelationshipRow[]>;
     deleteMany(args: { where: { versionId: string } }): Promise<{ count: number }>;
+    updateMany(args: {
+      where: { id: string; versionId: string };
+      data: { status: string };
+    }): Promise<{ count: number }>;
   };
   qualityScore: {
     create(args: { data: CreateQualityScoreInput }): Promise<IdRow>;

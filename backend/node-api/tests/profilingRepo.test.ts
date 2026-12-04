@@ -145,6 +145,70 @@ describe("persistProfilingOutcome", () => {
     expect(db._fake.jobs.get(jobId)?.progressPercent).toBe(100);
   });
 
+  it("persists primary key candidate evidence and exact blank-value statistics", async () => {
+    const { db, versionId, jobId, tableIdByName } = await setup();
+    await persistProfilingOutcome(db, {
+      versionId,
+      jobId,
+      tableIdByName,
+      tableProfiles: [{
+        tableName: "customers",
+        rowCount: 30,
+        columnCount: 1,
+        columns: [{
+          columnName: "customer_id",
+          inferredType: "string",
+          nullCount: 0,
+          nullPercentage: 0,
+          nonNullCount: 30,
+          distinctCount: 30,
+          uniquenessRatio: 1,
+          emptyStringCount: 0,
+          whitespaceOnlyCount: 0,
+        }],
+      }],
+      aggregatedIssues: [],
+      relationships: [],
+      primaryKeyCandidates: [{
+        table_name: "customers",
+        column_name: "customer_id",
+        candidate_status: "primary_key_candidate",
+        is_primary_key_candidate: true,
+        is_reference_key_candidate: true,
+        is_small_lookup_candidate: false,
+        review_notes: [],
+        confidence: 1,
+        confidence_semantics: "heuristic_score_not_probability",
+        inferred_type: "string",
+        row_count: 30,
+        non_missing_count: 30,
+        distinct_count: 30,
+        uniqueness_ratio: 1,
+        null_count: 0,
+        empty_string_count: 0,
+        whitespace_only_count: 0,
+        missing_count: 0,
+        missing_percentage: 0,
+        duplicate_key_values_count: 0,
+        duplicate_rows_count: 0,
+        rejection_reasons: [],
+        statistics_source: "full_source",
+        type_inference_source: "full_source",
+        profile_mode: "full",
+      }],
+    });
+
+    const column = [...db._fake.columns.values()][0] as any;
+    expect(column.isPkCandidate).toBe(true);
+    expect(column.pkConfidence).toBe(1);
+    expect(column.pkCandidateEvidence.candidate_status).toBe("primary_key_candidate");
+    expect(db._fake.statistics[0]).toMatchObject({
+      nonMissingCount: 30,
+      emptyStringCount: 0,
+      whitespaceOnlyCount: 0,
+    });
+  });
+
   it("creates a DatasetColumn per column and skips ColumnStatistics when uniquenessRatio is null", async () => {
     const { db, versionId, jobId, tableIdByName } = await setup();
     await persistProfilingOutcome(db, {
@@ -335,6 +399,61 @@ describe("persistProfilingOutcome — relationship persistence (Slice C)", () =>
       name_similarity: 1.0,
       score_terms: { containment: 0.541 },
     });
+  });
+
+  it("persists ordered parent and child column IDs for a composite foreign key", async () => {
+    const { db, versionId, jobId, tableIdByName } = await setupTwoTables();
+    const compositeProfiles = [
+      {
+        tableName: "customers",
+        rowCount: 30,
+        columnCount: 2,
+        columns: [
+          { columnName: "id", inferredType: "string", nullCount: 0, nullPercentage: 0, distinctCount: 6, uniquenessRatio: 0.2 },
+          { columnName: "tenant_id", inferredType: "string", nullCount: 0, nullPercentage: 0, distinctCount: 5, uniquenessRatio: 0.17 },
+        ],
+      },
+      {
+        tableName: "orders",
+        rowCount: 40,
+        columnCount: 2,
+        columns: [
+          { columnName: "customer_id", inferredType: "string", nullCount: 0, nullPercentage: 0, distinctCount: 6, uniquenessRatio: 0.15 },
+          { columnName: "tenant_id", inferredType: "string", nullCount: 0, nullPercentage: 0, distinctCount: 5, uniquenessRatio: 0.125 },
+        ],
+      },
+    ];
+    await persistProfilingOutcome(db, {
+      versionId,
+      jobId,
+      tableIdByName,
+      tableProfiles: compositeProfiles,
+      aggregatedIssues: [],
+      relationships: [makeRelationship({
+        parent_columns: ["id", "tenant_id"],
+        child_columns: ["customer_id", "tenant_id"],
+        evidence: {
+          relationship_type: "composite_foreign_key",
+          parent_columns: ["id", "tenant_id"],
+          child_columns: ["customer_id", "tenant_id"],
+        },
+      })],
+    });
+
+    const relationship = db._fake.relationships[0]!;
+    const expectedParentIds = [...db._fake.columns.values()]
+      .filter((column) => column.tableId === tableIdByName["customers"])
+      .sort((a, b) => Number(a.ordinalPosition) - Number(b.ordinalPosition))
+      .map((column) => column.id);
+    const expectedChildIds = [...db._fake.columns.values()]
+      .filter((column) => column.tableId === tableIdByName["orders"])
+      .sort((a, b) => Number(a.ordinalPosition) - Number(b.ordinalPosition))
+      .map((column) => column.id);
+
+    expect(relationship.parentColumnIds).toEqual(expectedParentIds);
+    expect(relationship.childColumnIds).toEqual(expectedChildIds);
+    expect(relationship.parentColumnId).toBe(expectedParentIds[0]);
+    expect(relationship.childColumnId).toBe(expectedChildIds[0]);
   });
 
   it("scopes the persisted relationship to the correct versionId", async () => {
@@ -670,6 +789,15 @@ describe("replaceVersionRelationships — rebuild existing saved versions", () =
     });
     expect(db._fake.issues).toHaveLength(1);
     expect(db._fake.qualityScores[0]?.referentialIntegrity).toBe(100);
+
+    // Recomputing refreshes metrics but must retain the user's saved review.
+    const savedRelationship = db._fake.relationships[0]!;
+    await db.inferredRelationship.updateMany({
+      where: { id: savedRelationship.id, versionId },
+      data: { status: "confirmed" },
+    });
+    await replaceVersionRelationships(db, { versionId, relationships: [rebuilt] });
+    expect(db._fake.relationships[0]?.status).toBe("confirmed");
 
     await replaceVersionRelationships(db, { versionId, relationships: [] });
     expect(db._fake.relationships).toHaveLength(0);

@@ -7,6 +7,7 @@ and relationship analysis are explicitly outside Phase 1.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import re
 from collections import Counter, defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -156,6 +157,180 @@ def _candidate_key_signal(
         "non_null_ratio": round(1 - missing_ratio, 6),
         "stability_ratio": round(stability_ratio, 6),
     }
+
+
+class StructuralColumnDetector:
+    """Detect empty, constant and exactly duplicated columns."""
+
+    name = "structural_column_detector"
+
+    def detect(self, context: DetectorContext) -> List[Issue]:
+        frame = context.frame
+        findings: List[Issue] = []
+        candidate_groups: Dict[tuple, List[str]] = defaultdict(list)
+
+        original_headers = frame.attrs.get("original_headers", [])
+        for position in frame.attrs.get("empty_header_positions", []):
+            if position >= len(frame.columns):
+                continue
+            column_name = str(frame.columns[position])
+            findings.append(
+                _issue(
+                    issue_type="empty_column_name",
+                    severity="warning",
+                    table=context.table,
+                    column=column_name,
+                    description=f"Column at position {position + 1} has an empty or whitespace-only header.",
+                    detector=self.name,
+                    confidence=1.0,
+                    details={
+                        "column_position": position,
+                        "original_header": original_headers[position] if position < len(original_headers) else "",
+                    },
+                )
+            )
+
+        for duplicate in frame.attrs.get("duplicate_headers", []):
+            positions = duplicate.get("positions", [])
+            if len(positions) < 2:
+                continue
+            first_position = positions[0]
+            for position in positions[1:]:
+                if position >= len(frame.columns) or first_position >= len(frame.columns):
+                    continue
+                findings.append(
+                    _issue(
+                        issue_type="duplicate_column_name",
+                        severity="warning",
+                        table=context.table,
+                        column=str(frame.columns[position]),
+                        description=f"CSV header '{duplicate.get('name', '')}' appears more than once.",
+                        detector=self.name,
+                        confidence=1.0,
+                        details={
+                            "original_header": duplicate.get("name", ""),
+                            "duplicate_of": str(frame.columns[first_position]),
+                            "column_position": position,
+                            "first_column_position": first_position,
+                        },
+                    )
+                )
+
+        for column in frame.columns:
+            name = str(column)
+            series = frame[column]
+            profile = _profile_for(context, name)
+
+            if len(frame) > 0 and profile.non_null_count == 0:
+                findings.append(
+                    _issue(
+                        issue_type="empty_column",
+                        severity="warning",
+                        table=context.table,
+                        column=name,
+                        description=f"Column '{name}' contains no non-missing values.",
+                        detector=self.name,
+                        confidence=1.0,
+                        details={
+                            "row_count": int(len(frame)),
+                            "null_count": profile.null_count,
+                            "empty_string_count": profile.empty_string_count,
+                            "whitespace_only_count": profile.whitespace_only_count,
+                        },
+                    )
+                )
+                continue
+
+            if profile.non_null_count > 0 and profile.unique_count == 1:
+                observed_value = next(
+                    (
+                        value for value in series
+                        if not is_missing(value, context.config.missing_tokens)
+                        and not (isinstance(value, str) and (value == "" or value.strip() == ""))
+                    ),
+                    None,
+                )
+                findings.append(
+                    _issue(
+                        issue_type="constant_column",
+                        severity="warning",
+                        table=context.table,
+                        column=name,
+                        description=f"Column '{name}' contains only one distinct non-missing value.",
+                        detector=self.name,
+                        observed_value=observed_value,
+                        confidence=1.0,
+                        details={
+                            "distinct_count": profile.unique_count,
+                            "non_missing_count": profile.non_null_count,
+                        },
+                    )
+                )
+                continue
+
+            if profile.unique_count < 2:
+                continue
+
+            # Identical columns must share these full-source statistics. Use
+            # them as a cheap prefilter so hashing is only performed when at
+            # least two columns could plausibly be duplicates.
+            signature = (
+                profile.non_null_count,
+                profile.unique_count,
+                profile.null_count,
+                profile.empty_string_count,
+                profile.whitespace_only_count,
+            )
+            candidate_groups[signature].append(name)
+
+        for candidate_columns in candidate_groups.values():
+            if len(candidate_columns) < 2:
+                continue
+            hash_groups: Dict[str, List[str]] = defaultdict(list)
+            for name in candidate_columns:
+                series = frame[name]
+                try:
+                    hashed = pd.util.hash_pandas_object(series, index=False)
+                except (TypeError, ValueError):
+                    # JSON-like columns may contain unhashable nested values.
+                    # repr is only a candidate hash; Series.equals verifies exact
+                    # equality before any duplicate-column finding is emitted.
+                    hashed = pd.util.hash_pandas_object(series.map(repr), index=False)
+                digest = hashlib.blake2b(
+                    hashed.to_numpy().tobytes(), digest_size=16
+                ).hexdigest()
+
+                representatives = hash_groups[digest]
+                duplicate_of = next(
+                    (candidate for candidate in representatives
+                     if frame[candidate].equals(series)),
+                    None,
+                )
+                if duplicate_of is None:
+                    representatives.append(name)
+                    continue
+
+                findings.append(
+                    _issue(
+                        issue_type="duplicate_column",
+                        severity="warning",
+                        table=context.table,
+                        column=name,
+                        description=(
+                            f"Column '{name}' contains exactly the same values as "
+                            f"'{duplicate_of}'."
+                        ),
+                        detector=self.name,
+                        confidence=1.0,
+                        details={
+                            "duplicate_of": duplicate_of,
+                            "row_count": int(len(frame)),
+                            "comparison": "exact_series_equality_after_hash_prefilter",
+                        },
+                    )
+                )
+
+        return findings
 
 
 class DuplicateDetector:
@@ -379,54 +554,78 @@ class StringQualityDetector:
     def detect(self, context: DetectorContext) -> List[Issue]:
         findings: List[Issue] = []
         config = context.config
+        missing_tokens = frozenset(token.casefold() for token in config.missing_tokens)
         for column in context.frame.columns:
             name = str(column)
             series = context.frame[column]
-            empty_rows: List[int] = []
-            casing_groups: Dict[str, List[tuple[int, Any]]] = defaultdict(list)
+            string_values = series.astype("string")
+            stripped = string_values.str.strip()
+            normalized_for_missing = stripped.str.casefold()
+            missing_mask = (
+                series.isna() | normalized_for_missing.isin(missing_tokens)
+            ).fillna(False)
+            empty_mask = (string_values.eq("") & string_values.notna()).fillna(False)
+            whitespace_mask = (
+                string_values.notna() & ~empty_mask & stripped.eq("")
+            ).fillna(False)
+            non_missing_mask = ~missing_mask
 
-            # One pass per column replaces separate scans for empty values,
-            # whitespace/encoding findings, and casing variants.
-            for row, value in series.items():
+            empty_rows = [int(row) for row in series.index[empty_mask]]
+            whitespace_only_rows = [
+                int(row) for row in series.index[whitespace_mask]
+            ]
+
+            # Vectorize common string checks and only materialize row-level
+            # findings for actual violations.
+            leading_trailing_mask = (
+                non_missing_mask & string_values.ne(stripped)
+            ).fillna(False)
+            replacement_mask = string_values.str.contains(
+                "\ufffd", regex=False, na=False
+            )
+            control_mask = string_values.str.contains(
+                r"[\x00-\x08\x0b\x0c\x0e-\x1f]", regex=True, na=False
+            )
+            encoding_mask = (
+                non_missing_mask & (replacement_mask | control_mask)
+            ).fillna(False)
+
+            edge_mask = leading_trailing_mask | encoding_mask
+            edge_rows = series[edge_mask]
+            leading_flags = leading_trailing_mask[edge_mask].tolist()
+            encoding_flags = encoding_mask[edge_mask].tolist()
+            for (row, value), has_whitespace, has_encoding in zip(
+                edge_rows.items(), leading_flags, encoding_flags
+            ):
                 row_index = int(row)
-                if isinstance(value, str) and value.strip() == "":
-                    empty_rows.append(row_index)
-
-                if is_missing(value, config.missing_tokens):
-                    continue
-
-                if isinstance(value, str):
-                    if value != value.strip():
-                        findings.append(
-                            _issue(
-                                issue_type="leading_trailing_whitespace",
-                                severity="warning",
-                                table=context.table,
-                                column=name,
-                                row_reference={"row_index": row_index},
-                                observed_value=value,
-                                description=f"Value in '{name}' has leading or trailing whitespace.",
-                                detector=self.name,
-                                confidence=1.0,
-                            )
+                if has_whitespace:
+                    findings.append(
+                        _issue(
+                            issue_type="leading_trailing_whitespace",
+                            severity="warning",
+                            table=context.table,
+                            column=name,
+                            row_reference={"row_index": row_index},
+                            observed_value=value,
+                            description=f"Value in '{name}' has leading or trailing whitespace.",
+                            detector=self.name,
+                            confidence=1.0,
                         )
-                    if "\ufffd" in value or any(
-                        ord(char) < 32 and char not in "\t\n\r" for char in value
-                    ):
-                        findings.append(
-                            _issue(
-                                issue_type="encoding_edge_case",
-                                severity="warning",
-                                table=context.table,
-                                column=name,
-                                row_reference={"row_index": row_index},
-                                observed_value=value,
-                                description=f"Value in '{name}' contains a replacement or control character.",
-                                detector=self.name,
-                                confidence=0.95,
-                            )
+                    )
+                if has_encoding:
+                    findings.append(
+                        _issue(
+                            issue_type="encoding_edge_case",
+                            severity="warning",
+                            table=context.table,
+                            column=name,
+                            row_reference={"row_index": row_index},
+                            observed_value=value,
+                            description=f"Value in '{name}' contains a replacement or control character.",
+                            detector=self.name,
+                            confidence=0.95,
                         )
-                    casing_groups[normalized_key(value)].append((row_index, value))
+                    )
 
             if empty_rows:
                 findings.append(
@@ -444,23 +643,71 @@ class StringQualityDetector:
                     )
                 )
 
-            for normalized, entries in sorted(casing_groups.items()):
-                variants = {str(value) for _, value in entries}
-                if normalized and len(variants) > 1:
-                    findings.append(
-                        _issue(
-                            issue_type="casing_inconsistency",
-                            severity="warning",
-                            table=context.table,
-                            column=name,
-                            row_reference={"row_indices": sorted(row for row, _ in entries)},
-                            observed_value=sorted(variants),
-                            description=f"Equivalent values in '{name}' use inconsistent casing or spacing.",
-                            detector=self.name,
-                            confidence=0.9,
-                            details={"normalized_value": normalized, "variants": sorted(variants)},
-                        )
+            if whitespace_only_rows:
+                findings.append(
+                    _issue(
+                        issue_type="whitespace_only",
+                        severity="warning",
+                        table=context.table,
+                        column=name,
+                        row_reference={"row_indices": whitespace_only_rows},
+                        observed_value=" ",
+                        description=(
+                            f"Column '{name}' contains {len(whitespace_only_rows)} values "
+                            "that contain whitespace only; these are not empty CSV fields."
+                        ),
+                        detector=self.name,
+                        confidence=1.0,
+                        details={"count": len(whitespace_only_rows)},
                     )
+                )
+
+            non_missing_values = string_values[non_missing_mask]
+            original_unique_count = int(non_missing_values.nunique(dropna=False))
+            normalized = (
+                non_missing_values.str.strip()
+                .str.replace(r"\s+", " ", regex=True)
+                .str.casefold()
+            )
+            normalized_unique_count = int(normalized.nunique(dropna=False))
+
+            # High-cardinality columns with no normalization collisions need
+            # no Python dictionary of every value. Only group rows when two
+            # distinct originals collapse to the same normalized key.
+            if normalized_unique_count < original_unique_count:
+                pairs = pd.DataFrame({
+                    "normalized": normalized.to_numpy(),
+                    "original": non_missing_values.to_numpy(),
+                    "row": series.index[non_missing_mask].to_numpy(),
+                })
+                unique_pairs = pairs[["normalized", "original"]].drop_duplicates()
+                variant_counts = unique_pairs.groupby(
+                    "normalized", sort=True
+                )["original"].size()
+                collision_keys = variant_counts[variant_counts > 1].index
+
+                for normalized_value in collision_keys:
+                    group = pairs[pairs["normalized"] == normalized_value]
+                    variants = sorted(group["original"].astype(str).unique().tolist())
+                    if normalized_value and len(variants) > 1:
+                        row_indices = sorted(int(row) for row in group["row"].tolist())
+                        findings.append(
+                            _issue(
+                                issue_type="casing_inconsistency",
+                                severity="warning",
+                                table=context.table,
+                                column=name,
+                                row_reference={"row_indices": row_indices},
+                                observed_value=variants,
+                                description=f"Equivalent values in '{name}' use inconsistent casing or spacing.",
+                                detector=self.name,
+                                confidence=0.9,
+                                details={
+                                    "normalized_value": normalized_value,
+                                    "variants": variants,
+                                },
+                            )
+                        )
         return findings
 
 class RequiredFieldDetector:
@@ -636,6 +883,7 @@ class ValueConsistencyDetector:
 
 
 DEFAULT_DETECTORS: Sequence[Detector] = (
+    StructuralColumnDetector(),
     DuplicateDetector(),
     TypeQualityDetector(),
     StringQualityDetector(),

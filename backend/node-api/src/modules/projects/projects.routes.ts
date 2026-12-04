@@ -8,6 +8,7 @@ import {
   getIssues,
   getVersionRelationships,
   rebuildVersionRelationships,
+  updateVersionRelationshipStatus,
   getVersionQualityScore,
 } from "./projects.controller.js";
 
@@ -25,6 +26,10 @@ projectsRouter.get(
 projectsRouter.post(
   "/projects/:projectId/versions/:versionId/relationships/recompute",
   asyncHandler(rebuildVersionRelationships)
+);
+projectsRouter.patch(
+  "/projects/:projectId/versions/:versionId/relationships/:relationshipId/status",
+  asyncHandler(updateVersionRelationshipStatus)
 );
 projectsRouter.get(
   "/projects/:projectId/versions/:versionId/quality-score",

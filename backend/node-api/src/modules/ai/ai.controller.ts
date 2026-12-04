@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "../../db/prisma.js";
 import { config } from "../../config.js";
 import { embedText, extractPdfText, generateText, generateTextStream } from "./gemini.js";
-import { applyRerankOrder, reciprocalRankFusion, splitTextIntoChunks, type RankedChunk } from "./rag.js";
+import { applyRerankOrder, CitationMarkerSanitizer, mapWithConcurrency, reciprocalRankFusion, resolveOrderedColumnNames, sanitizeCitationMarkers, splitTextIntoChunks, type RankedChunk } from "./rag.js";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 export const documentUploadMiddleware = upload.single("file");
@@ -45,16 +45,51 @@ export async function uploadKnowledgeDocument(req: Request, res: Response) {
     return;
   }
   let content: string;
-  try {
-    content = isPdf
-      ? await extractPdfText(file.buffer)
-      : new TextDecoder("utf-8", { fatal: true }).decode(file.buffer);
-  } catch {
-    res.status(400).json({ error: { code: "INVALID_DOCUMENT_CONTENT", message: "The text document must contain valid UTF-8 text." } });
-    return;
+  if (isPdf) {
+    try {
+      content = await extractPdfText(file.buffer);
+    } catch (error) {
+      const providerConfigured = Boolean(config.GEMINI_API_KEY);
+      console.error("[AI] PDF text extraction failed.", {
+        projectId,
+        filename: safeFilename,
+        error,
+      });
+      res.status(providerConfigured ? 502 : 503).json({
+        error: {
+          code: providerConfigured ? "PDF_EXTRACTION_FAILED" : "AI_PROVIDER_NOT_CONFIGURED",
+          message: providerConfigured
+            ? "DataLens could not extract readable text from this PDF right now. Try a text-based PDF or upload TXT/Markdown."
+            : "PDF extraction requires Gemini. Configure GEMINI_API_KEY or upload a TXT/Markdown document.",
+        },
+      });
+      return;
+    }
+  } else {
+    try {
+      content = new TextDecoder("utf-8", { fatal: true }).decode(file.buffer);
+    } catch {
+      res.status(400).json({ error: { code: "INVALID_DOCUMENT_CONTENT", message: "The text document must contain valid UTF-8 text." } });
+      return;
+    }
   }
   if (!content.trim()) {
     res.status(400).json({ error: { code: "EMPTY_DOCUMENT", message: "The document contains no readable text." } });
+    return;
+  }
+
+  const chunks = splitTextIntoChunks(content);
+  if (chunks.length > config.RAG_MAX_DOCUMENT_CHUNKS) {
+    res.status(413).json({
+      error: {
+        code: "DOCUMENT_CHUNK_LIMIT_EXCEEDED",
+        message: "This document is too large to index in one upload. Split it into smaller documents and retry.",
+        details: {
+          chunkCount: chunks.length,
+          maximumChunks: config.RAG_MAX_DOCUMENT_CHUNKS,
+        },
+      },
+    });
     return;
   }
 
@@ -68,29 +103,51 @@ export async function uploadKnowledgeDocument(req: Request, res: Response) {
   } });
 
   try {
-    const chunks = splitTextIntoChunks(content);
-    for (const chunk of chunks) {
-      const vector = await embedText(chunk.content);
-      const vectorLiteral = "[" + vector.join(",") + "]";
-      await prisma.$executeRawUnsafe(
-        "INSERT INTO document_chunks (id, document_id, chunk_index, content, token_count, page_number, section_heading, embedding) " +
-        "VALUES (gen_random_uuid()::text, $1::text, $2, $3, $4, $5, $6, $7::vector)",
-        document.id,
-        chunk.chunkIndex,
-        chunk.content,
-        Math.ceil(chunk.content.length / 4),
-        chunk.pageNumber,
-        chunk.sectionHeading,
-        vectorLiteral
-      );
-    }
-    await prisma.document.update({ where: { id: document.id }, data: { status: "ready", chunkCount: chunks.length } });
+    // Complete external embedding calls before opening the DB transaction.
+    // A provider failure cannot leave a partially indexed document.
+    const embeddedVectors = await mapWithConcurrency(
+      chunks,
+      config.RAG_EMBEDDING_CONCURRENCY,
+      chunk => embedText(chunk.content),
+    );
+    const embeddedChunks = chunks.map((chunk, index) => ({
+      chunk,
+      vectorLiteral: "[" + embeddedVectors[index]!.join(",") + "]",
+    }));
+
+    // Persist every vector and mark the document ready atomically.
+    await prisma.$transaction(async tx => {
+      for (const item of embeddedChunks) {
+        await tx.$executeRawUnsafe(
+          "INSERT INTO document_chunks (id, document_id, chunk_index, content, token_count, page_number, section_heading, embedding) " +
+          "VALUES (gen_random_uuid()::text, $1::text, $2, $3, $4, $5, $6, $7::vector)",
+          document.id,
+          item.chunk.chunkIndex,
+          item.chunk.content,
+          Math.ceil(item.chunk.content.length / 4),
+          item.chunk.pageNumber,
+          item.chunk.sectionHeading,
+          item.vectorLiteral
+        );
+      }
+      await tx.document.update({ where: { id: document.id }, data: { status: "ready", chunkCount: chunks.length } });
+    });
     res.status(201).json({ documentId: document.id, filename: document.filename, chunkCount: chunks.length, status: "ready" });
   } catch (error) {
-    await prisma.document.update({
-      where: { id: document.id },
-      data: { status: "failed", errorMessage: error instanceof Error ? error.message : "Embedding failed" },
-    });
+    // Remove any partial rows left by a future indexing implementation and
+    // preserve the original processing error if failure bookkeeping also fails.
+    try {
+      await prisma.documentChunk.deleteMany({ where: { documentId: document.id } });
+      await prisma.document.update({
+        where: { id: document.id },
+        data: { status: "failed", errorMessage: error instanceof Error ? error.message : "Document indexing failed" },
+      });
+    } catch (persistenceError) {
+      console.error("[AI] Failed to finalize document indexing failure.", {
+        documentId: document.id,
+        persistenceError,
+      });
+    }
     throw error;
   }
 }
@@ -133,8 +190,10 @@ async function rerankCandidates(question: string, candidates: RankedChunk[]): Pr
       return { chunks: candidates, applied: false };
     }
     return { chunks: applyRerankOrder(candidates, parsed as string[]), applied: true };
-  } catch {
-    // Reranking is an enhancement, not a single point of failure.
+  } catch (error) {
+    // Reranking is an enhancement, not a single point of failure. Record
+    // provider failures so fallback behavior is visible to operators.
+    console.warn("[AI] RAG reranking failed; using hybrid retrieval order.", error);
     return { chunks: candidates, applied: false };
   }
 }
@@ -305,17 +364,21 @@ async function prepareAssistantTurn(projectId: string, sessionId: string, questi
 }
 
 
-async function runAgentTool(tool: string, projectId: string, versionId?: string) {
+export async function runAgentTool(tool: string, projectId: string, versionId?: string) {
   if (!versionId) return { message: "No dataset version is selected." };
   const version = await prisma.datasetVersion.findFirst({ where: { id: versionId, projectId }, select: { id: true } });
   if (!version) return { message: "The selected dataset version does not belong to this project." };
 
   if (tool === "quality_issues") {
-    const issues = await prisma.qualityIssue.findMany({
-      where: { versionId }, take: 30,
-      select: { issueType: true, dimension: true, severity: true, title: true, description: true, affectedRows: true, totalRows: true, affectedPercentage: true, suggestedAction: true },
-    });
-    return { tool, count: issues.length, issues };
+    const where = { versionId };
+    const [totalCount, issues] = await Promise.all([
+      prisma.qualityIssue.count({ where }),
+      prisma.qualityIssue.findMany({
+        where, take: 30,
+        select: { issueType: true, dimension: true, severity: true, title: true, description: true, affectedRows: true, totalRows: true, affectedPercentage: true, suggestedAction: true },
+      }),
+    ]);
+    return { tool, totalCount, returnedCount: issues.length, truncated: totalCount > issues.length, issues };
   }
   if (tool === "schema") {
     const tables = await prisma.datasetTable.findMany({
@@ -325,15 +388,73 @@ async function runAgentTool(tool: string, projectId: string, versionId?: string)
     return { tool, tables };
   }
   if (tool === "relationships") {
-    const relationships = await prisma.inferredRelationship.findMany({
-      where: { versionId }, take: 50,
-      select: {
-        confidence: true, confidenceBand: true, orphanCount: true, orphanPercentage: true,
-        parentTable: { select: { tableName: true } }, parentColumn: { select: { columnName: true } },
-        childTable: { select: { tableName: true } }, childColumn: { select: { columnName: true } },
-      },
-    });
-    return { tool, relationships };
+    const where = { versionId };
+    const [totalCount, relationships] = await Promise.all([
+      prisma.inferredRelationship.count({ where }),
+      prisma.inferredRelationship.findMany({
+        where, take: 50,
+        select: {
+          parentColumnId: true, childColumnId: true,
+          parentColumnIds: true, childColumnIds: true,
+          confidence: true, confidenceBand: true, status: true,
+          orphanCount: true, orphanPercentage: true, evidence: true,
+          parentTable: { select: { tableName: true } },
+          parentColumn: { select: { columnName: true } },
+          childTable: { select: { tableName: true } },
+          childColumn: { select: { columnName: true } },
+        },
+      }),
+    ]);
+    const componentIds = Array.from(new Set(relationships.flatMap(relationship => {
+      const parentIds = Array.isArray(relationship.parentColumnIds)
+        ? relationship.parentColumnIds.filter((id): id is string => typeof id === "string")
+        : [];
+      const childIds = Array.isArray(relationship.childColumnIds)
+        ? relationship.childColumnIds.filter((id): id is string => typeof id === "string")
+        : [];
+      return [
+        relationship.parentColumnId,
+        relationship.childColumnId,
+        ...parentIds,
+        ...childIds,
+      ];
+    })));
+    const columns = componentIds.length
+      ? await prisma.datasetColumn.findMany({
+          where: { id: { in: componentIds } },
+          select: { id: true, columnName: true },
+        })
+      : [];
+    const namesById = new Map<string, string>(columns.map(column => [column.id, column.columnName] as const));
+    const resolvedRelationships = relationships.map(relationship => ({
+      parentTable: relationship.parentTable.tableName,
+      parentColumns: resolveOrderedColumnNames(
+        relationship.parentColumnIds,
+        relationship.parentColumnId,
+        relationship.parentColumn.columnName,
+        namesById,
+      ),
+      childTable: relationship.childTable.tableName,
+      childColumns: resolveOrderedColumnNames(
+        relationship.childColumnIds,
+        relationship.childColumnId,
+        relationship.childColumn.columnName,
+        namesById,
+      ),
+      confidence: Number(relationship.confidence),
+      confidenceBand: relationship.confidenceBand,
+      status: relationship.status,
+      orphanCount: relationship.orphanCount,
+      orphanPercentage: Number(relationship.orphanPercentage),
+      evidence: relationship.evidence,
+    }));
+    return {
+      tool,
+      totalCount,
+      returnedCount: resolvedRelationships.length,
+      truncated: totalCount > resolvedRelationships.length,
+      relationships: resolvedRelationships,
+    };
   }
   if (tool === "quality_score") {
     return { tool, score: await prisma.qualityScore.findUnique({ where: { versionId } }) };
@@ -362,7 +483,8 @@ export async function postAiChat(req: Request, res: Response) {
     : await prisma.chatSession.create({ data: { projectId, title: question.slice(0, 80) } });
   if (!session) { res.status(404).json({ error: { code: "CHAT_SESSION_NOT_FOUND", message: "Chat session was not found in this project." } }); return; }
   const prepared = await prepareAssistantTurn(projectId, session.id, question, versionId);
-  const answer = await generateText(prepared.answerPrompt);
+  const rawAnswer = await generateText(prepared.answerPrompt);
+  const answer = sanitizeCitationMarkers(rawAnswer, prepared.sources.length);
   const userMessage = await prisma.chatMessage.create({
     data: {
       sessionId: session.id,
@@ -561,8 +683,14 @@ export async function postAiChatStream(req: Request, res: Response) {
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders();
 
+  const clientAbort = new AbortController();
+  req.once("aborted", () => clientAbort.abort(new Error("Client request was aborted.")));
+  res.once("close", () => {
+    if (!res.writableEnded) clientAbort.abort(new Error("Client disconnected during AI streaming."));
+  });
+
   const sendEvent = (event: Record<string, unknown>) => {
-    if (!res.writableEnded) res.write("data: " + JSON.stringify(event) + "\n\n");
+    if (!res.writableEnded && !res.destroyed) res.write("data: " + JSON.stringify(event) + "\n\n");
   };
 
   sendEvent({
@@ -575,11 +703,16 @@ export async function postAiChatStream(req: Request, res: Response) {
   });
 
   let answer = "";
+  const citationSanitizer = new CitationMarkerSanitizer(prepared.sources.length);
   try {
-    for await (const chunk of generateTextStream(prepared.answerPrompt)) {
-      answer += chunk;
-      sendEvent({ type: "delta", text: chunk });
+    for await (const chunk of generateTextStream(prepared.answerPrompt, clientAbort.signal)) {
+      const safeChunk = citationSanitizer.push(chunk);
+      answer += safeChunk;
+      if (safeChunk) sendEvent({ type: "delta", text: safeChunk });
     }
+    const safeTail = citationSanitizer.finish();
+    answer += safeTail;
+    if (safeTail) sendEvent({ type: "delta", text: safeTail });
     const assistantMessage = await prisma.chatMessage.create({
       data: {
         sessionId: session.id, role: "assistant", content: answer,
@@ -602,6 +735,6 @@ export async function postAiChatStream(req: Request, res: Response) {
     }
     sendEvent({ type: "error", message });
   } finally {
-    if (!res.writableEnded) res.end();
+    if (!res.writableEnded && !res.destroyed) res.end();
   }
 }
