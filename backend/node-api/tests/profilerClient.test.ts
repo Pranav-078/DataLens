@@ -200,3 +200,60 @@ describe("profilerClient — composite relationship contract", () => {
   });
 });
 
+describe("profilerClient — table profile numeric contract", () => {
+  const validTable = {
+    tableName: "users",
+    rowCount: 2,
+    profiledRowCount: 2,
+    columnCount: 1,
+    columns: [{
+      columnName: "id",
+      inferredType: "integer",
+      nullCount: 0,
+      nullPercentage: 0,
+      nonNullCount: 2,
+      distinctCount: 2,
+      uniquenessRatio: 1,
+    }],
+  };
+
+  async function expectRejectedProfile(table: Record<string, unknown>, tableCount = 1) {
+    nextHandler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        status: "profiled",
+        tableCount,
+        findingCount: 0,
+        tables: [table],
+        findings: [],
+        relationships: [],
+      }));
+    };
+    const profileTables = await loadProfileTablesPointedAt(baseUrl);
+    await expect(profileTables([])).rejects.toMatchObject({
+      code: ErrorCode.PROFILER_BAD_RESPONSE,
+    });
+  }
+
+  it("rejects negative profile counts", async () => {
+    await expectRejectedProfile({
+      ...validTable,
+      columns: [{ ...validTable.columns[0], nullCount: -1 }],
+    });
+  });
+
+  it("rejects percentages outside the 0–100 range", async () => {
+    await expectRejectedProfile({
+      ...validTable,
+      columns: [{ ...validTable.columns[0], nullPercentage: 101 }],
+    });
+  });
+
+  it("rejects profile column counts that disagree with the returned columns", async () => {
+    await expectRejectedProfile({ ...validTable, columnCount: 2 });
+  });
+
+  it("rejects response table counts that disagree with the returned tables", async () => {
+    await expectRejectedProfile(validTable, 2);
+  });
+});
