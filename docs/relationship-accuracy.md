@@ -140,3 +140,7 @@ The composite inference thresholds are initial conservative rules and must
 be evaluated against reviewed real-world ground truth before making broad
 accuracy claims. Composite candidates remain advisory; confirming a
 relationship does not create a database constraint.
+
+## CI performance regression budget
+
+CI benchmarks the main branch and feature branch on the same checked-in 1,107-row fixture and runner. It fails relationship inference only when both the relative slowdown exceeds **5x** and the absolute increase exceeds **75 ms**. It also fails if Python-traced peak memory increases by more than **5 MB**. This catches the earlier 9.1x / 127 ms regression without treating a ratio-only change on a very small baseline as a production capacity failure. The thresholds are calibrated to this fixture; they are not production capacity targets. Python-traced memory is not process RSS and may exclude native NumPy/Pandas buffers.
