@@ -69,6 +69,7 @@ labels; accuracy claims cannot.
   orphan denominator and reported separately in evidence.
 - Leading zeros are preserved. No numeric coercion is used for identifier
   membership.
+- Ordered composite mappings require 2–3 columns, complete unique parent tuples and exact child tuple containment. Partial-null child tuples are excluded from containment and reported separately. If multiple parent mappings or reciprocal parent/child directions fit the same child columns, candidates are marked `ambiguous_inferred` and excluded from referential-integrity scoring until reviewed.
 - In Fast Preview, value membership and key uniqueness are computed from the
   full source columns, while inferred data types and ordinary column statistics
   still come from the sampled profile. Use Full Analysis when type inference
