@@ -7,6 +7,40 @@
 
 > This is an evidence-based baseline audit, not a claim that every endpoint, screen, security control, or production deployment has been exhaustively exercised. Items marked pending require deeper code review or runtime verification.
 
+## Continuation update — 2026-12-04
+
+**Current working branch:** `audit/phase1-project-baseline`  
+**Current PR:** [#10](https://github.com/Pranav-078/DataLens/pull/10), open and draft  
+**Latest documentation checkpoint before this update:** `11b4f3b4ab25d9370260a091b9685756dfe1332d`
+
+This section supersedes time-sensitive implementation claims in the historical baseline sections below. The original audit remains useful as a record of the main-branch starting point.
+
+### Implemented since the baseline audit
+
+- **Composite foreign keys:** bounded ordered 2–3 column inference; complete and unique parent tuples; exact string tuple matching; partial-null child tuples reported separately; orphan tuple and row evidence; leading-zero preservation; bounded candidate search; heuristic confidence explicitly not a probability.
+- **Persistence and review:** ordered parent/child column ID arrays are stored while singular legacy IDs remain compatible; relationship identity includes ordered components; API responses and the relationship inspector expose all components. Competing parent mappings and reciprocal directions are marked `ambiguous_inferred`, shown as alternatives/evidence, and excluded from referential-integrity scoring until reviewed.
+- **Composite ground truth:** `fixtures/data/v4_composite` contains a labelled 2-column key, an orphan caused by `1` versus `001`, and a partial-null tuple. The evaluation reports composite precision/recall/F1 separately and deliberately leaves composite false-positive rate undefined because no exhaustive ordered 2–3 column negative-class universe is declared. The checked-in synthetic fixture has exact-set precision, recall and F1 of 1.0; this is not evidence of broad real-world accuracy.
+- **Profiler contract:** Node validates ordered component array lengths, order/legacy first-column consistency, uniqueness, finite confidence/overlap/orphan percentages and valid count ranges before persistence.
+- **Quality score safeguards:** invalid issue percentages/counts are rejected; invalid orphan percentages are excluded with an explicit reason; weak and ambiguous inferred relationships remain excluded until confirmation. The documented row-overlap approximation remains: full affected-row sets are not persisted, so issue overlap is not exactly deduplicated.
+- **Performance:** source-column caching, NumPy tuple selection, name-score prefiltering/caching and vectorized value counts reduced the earlier severe regression. CI measurements vary by runner: one run measured about 70 ms candidate versus 9.7 ms baseline; a later run measured 164 ms versus 18.7 ms. Both are roughly 7–9x relative overhead but under 0.2 seconds absolute on the 1,107-row/58-column fixture. A fixture-calibrated CI guard now fails only when both ratio and absolute-increase limits are exceeded, or traced memory grows by more than 5 MB. This is not a large-data capacity result.
+- **RAG/AI:** retrieved document text and conversation history are treated as untrusted reference material; source markers are sanitized; project/version scope is enforced for dataset tools. The AI relationship tool now resolves and returns every ordered composite component plus evidence and ambiguity status. Documentation now states that PDF page-aware extraction/citations are not implemented and pageNumber remains null.
+- **Windows:** a clean Windows GitHub Actions job has passed Node API install/build/test/lint, Prisma generation, frontend install/build, Python dependency installation and Python tests on commit `34a1ba3ec468021ebfb98e8b9c68ab64498b5d84`.
+- **Production Compose:** the production stack, database privilege checks, auth/project isolation and real Node → Python → PostgreSQL upload smoke tests passed on the same CI checkpoint. A coordinated database + file-volume backup was created and checksum-verified.
+- **Restore drill:** `scripts/restore-production.sh` now performs explicit-confirmation restore, checksum/archive preflight, database restore, file-volume replacement and least-privilege grant reapplication. The production CI recovery job is being updated to exercise this script in an isolated Compose project; do not mark the script verified until that latest-head job passes.
+
+### Current unresolved or unverified items
+
+- The latest head CI run must pass all jobs, including the updated isolated restore drill and performance budget.
+- The current benchmark fixture is small and synthetic. Large, wide, high-cardinality and real-world multi-table benchmarks remain necessary before claiming scalability.
+- Browser-driven end-to-end testing of all visible frontend workflows has not been completed; CI verifies the production build and API/Compose smoke paths.
+- The composite fixture is synthetic. Independent real-world ground truth and adversarial evaluation are still needed.
+- Quality-score row overlap remains an explicit approximation, not exact row-union scoring.
+- The restore script's isolated CI drill is pending; a real off-host backup restore on the eventual hosting provider remains an operator task.
+- Target-host TLS, firewall, secret provisioning, monitoring, capacity/load testing and production rollout have not been performed.
+- Authentication-attempt and upload-concurrency guards are process-local. The documented deployment remains one API replica until shared coordination is introduced.
+
+The historical findings below describe the state at the audited main commit, not the current branch state.
+
 ## 1. Repository state
 
 - Public repository: `Pranav-078/DataLens`.
