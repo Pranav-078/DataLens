@@ -554,57 +554,73 @@ class StringQualityDetector:
     def detect(self, context: DetectorContext) -> List[Issue]:
         findings: List[Issue] = []
         config = context.config
+        missing_tokens = frozenset(token.casefold() for token in config.missing_tokens)
         for column in context.frame.columns:
             name = str(column)
             series = context.frame[column]
-            empty_rows: List[int] = []
-            whitespace_only_rows: List[int] = []
-            casing_groups: Dict[str, List[tuple[int, Any]]] = defaultdict(list)
+            string_values = series.astype("string")
+            stripped = string_values.str.strip()
+            normalized_for_missing = stripped.str.casefold()
+            missing_mask = (
+                series.isna() | normalized_for_missing.isin(missing_tokens)
+            ).fillna(False)
+            empty_mask = (string_values.eq("") & string_values.notna()).fillna(False)
+            whitespace_mask = (
+                string_values.notna() & ~empty_mask & stripped.eq("")
+            ).fillna(False)
+            non_missing_mask = ~missing_mask
 
-            # One pass per column replaces separate scans for empty values,
-            # whitespace/encoding findings, and casing variants.
-            for row, value in series.items():
+            empty_rows = [int(row) for row in series.index[empty_mask]]
+            whitespace_only_rows = [
+                int(row) for row in series.index[whitespace_mask]
+            ]
+
+            # Vectorize common string checks and only materialize row-level
+            # findings for actual violations.
+            leading_trailing_mask = (
+                non_missing_mask & string_values.ne(stripped)
+            ).fillna(False)
+            replacement_mask = string_values.str.contains(
+                "\ufffd", regex=False, na=False
+            )
+            control_mask = string_values.str.contains(
+                r"[\x00-\x08\x0b\x0c\x0e-\x1f]", regex=True, na=False
+            )
+            encoding_mask = (
+                non_missing_mask & (replacement_mask | control_mask)
+            ).fillna(False)
+
+            edge_mask = leading_trailing_mask | encoding_mask
+            for row, value in series[edge_mask].items():
                 row_index = int(row)
-                if isinstance(value, str) and value == "":
-                    empty_rows.append(row_index)
-                elif isinstance(value, str) and value.strip() == "":
-                    whitespace_only_rows.append(row_index)
-
-                if is_missing(value, config.missing_tokens):
-                    continue
-
-                if isinstance(value, str):
-                    if value != value.strip():
-                        findings.append(
-                            _issue(
-                                issue_type="leading_trailing_whitespace",
-                                severity="warning",
-                                table=context.table,
-                                column=name,
-                                row_reference={"row_index": row_index},
-                                observed_value=value,
-                                description=f"Value in '{name}' has leading or trailing whitespace.",
-                                detector=self.name,
-                                confidence=1.0,
-                            )
+                if bool(leading_trailing_mask.loc[row]):
+                    findings.append(
+                        _issue(
+                            issue_type="leading_trailing_whitespace",
+                            severity="warning",
+                            table=context.table,
+                            column=name,
+                            row_reference={"row_index": row_index},
+                            observed_value=value,
+                            description=f"Value in '{name}' has leading or trailing whitespace.",
+                            detector=self.name,
+                            confidence=1.0,
                         )
-                    if "\ufffd" in value or any(
-                        ord(char) < 32 and char not in "\t\n\r" for char in value
-                    ):
-                        findings.append(
-                            _issue(
-                                issue_type="encoding_edge_case",
-                                severity="warning",
-                                table=context.table,
-                                column=name,
-                                row_reference={"row_index": row_index},
-                                observed_value=value,
-                                description=f"Value in '{name}' contains a replacement or control character.",
-                                detector=self.name,
-                                confidence=0.95,
-                            )
+                    )
+                if bool(encoding_mask.loc[row]):
+                    findings.append(
+                        _issue(
+                            issue_type="encoding_edge_case",
+                            severity="warning",
+                            table=context.table,
+                            column=name,
+                            row_reference={"row_index": row_index},
+                            observed_value=value,
+                            description=f"Value in '{name}' contains a replacement or control character.",
+                            detector=self.name,
+                            confidence=0.95,
                         )
-                    casing_groups[normalized_key(value)].append((row_index, value))
+                    )
 
             if empty_rows:
                 findings.append(
@@ -641,23 +657,52 @@ class StringQualityDetector:
                     )
                 )
 
-            for normalized, entries in sorted(casing_groups.items()):
-                variants = {str(value) for _, value in entries}
-                if normalized and len(variants) > 1:
-                    findings.append(
-                        _issue(
-                            issue_type="casing_inconsistency",
-                            severity="warning",
-                            table=context.table,
-                            column=name,
-                            row_reference={"row_indices": sorted(row for row, _ in entries)},
-                            observed_value=sorted(variants),
-                            description=f"Equivalent values in '{name}' use inconsistent casing or spacing.",
-                            detector=self.name,
-                            confidence=0.9,
-                            details={"normalized_value": normalized, "variants": sorted(variants)},
+            non_missing_values = string_values[non_missing_mask]
+            original_unique_count = int(non_missing_values.nunique(dropna=False))
+            normalized = (
+                non_missing_values.str.strip()
+                .str.replace(r"\s+", " ", regex=True)
+                .str.casefold()
+            )
+            normalized_unique_count = int(normalized.nunique(dropna=False))
+
+            # High-cardinality columns with no normalization collisions need
+            # no Python dictionary of every value. Only group rows when two
+            # distinct originals collapse to the same normalized key.
+            if normalized_unique_count < original_unique_count:
+                pairs = pd.DataFrame({
+                    "normalized": normalized,
+                    "original": non_missing_values,
+                    "row": series.index[non_missing_mask],
+                })
+                unique_pairs = pairs[["normalized", "original"]].drop_duplicates()
+                variant_counts = unique_pairs.groupby(
+                    "normalized", sort=True
+                )["original"].size()
+                collision_keys = variant_counts[variant_counts > 1].index
+
+                for normalized_value in collision_keys:
+                    group = pairs[pairs["normalized"] == normalized_value]
+                    variants = sorted(group["original"].astype(str).unique().tolist())
+                    if normalized_value and len(variants) > 1:
+                        row_indices = sorted(int(row) for row in group["row"].tolist())
+                        findings.append(
+                            _issue(
+                                issue_type="casing_inconsistency",
+                                severity="warning",
+                                table=context.table,
+                                column=name,
+                                row_reference={"row_indices": row_indices},
+                                observed_value=variants,
+                                description=f"Equivalent values in '{name}' use inconsistent casing or spacing.",
+                                detector=self.name,
+                                confidence=0.9,
+                                details={
+                                    "normalized_value": normalized_value,
+                                    "variants": variants,
+                                },
+                            )
                         )
-                    )
         return findings
 
 class RequiredFieldDetector:
