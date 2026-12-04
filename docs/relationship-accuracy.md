@@ -8,11 +8,17 @@ fixtures/ground_truth/ground_truth.json manifest for:
 - fixtures/data/v1_clean
 - fixtures/data/v2_dirty
 - fixtures/data/v3_schema_drift
+- fixtures/data/v4_composite
 
 The report contains exact-set true positives, false positives, false
-negatives, precision, recall and F1 for single-column foreign-key edges and
-verified many-to-many bridge paths. The fixtures are synthetic and are
-regression tests, not a claim of real-world accuracy.
+negatives, precision, recall and F1 for single-column foreign-key edges,
+ordered composite foreign-key mappings and verified many-to-many bridge
+paths. The `v4_composite` fixture checks a two-column key whose components
+are individually non-unique, one orphan tuple, a partial-null tuple and
+leading-zero preservation. Composite false-positive rate is left undefined
+because an exhaustive ordered 2–3-column negative-class universe has not
+been declared. The fixtures are synthetic regression tests, not a claim of
+real-world accuracy.
 
 Run one fixture locally from the repository root:
 
