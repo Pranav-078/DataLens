@@ -86,7 +86,11 @@ from datasage_profiler.utils import is_missing
 # Stage 0 — what makes a column a plausible parent/primary key.
 MIN_PARENT_UNIQUENESS = 1.0
 MAX_PARENT_NULL_PCT = 0.10
+# Small lookup dimensions are allowed; pair-level gates below keep these conservative.
 MIN_PARENT_DISTINCT_COUNT = 20
+MIN_SMALL_DIMENSION_DISTINCT_COUNT = 2
+MIN_SMALL_DIMENSION_CONTAINMENT = 0.80
+MIN_SMALL_DIMENSION_NAME_SIMILARITY = 0.85
 PARENT_CANDIDATE_TYPES = frozenset({"integer", "string"})
 
 # Stage 1 — hard gates applied before any relationship can be scored.
@@ -209,6 +213,18 @@ def _is_parent_candidate(profile: ColumnProfile) -> bool:
     if profile.unique_count < MIN_PARENT_DISTINCT_COUNT:
         return False
     return True
+
+
+def _is_small_dimension_candidate(profile: ColumnProfile) -> bool:
+    """Strict eligibility for tiny lookup domains; not a general PK rule."""
+    return (
+        profile.non_null_count > 0
+        and profile.inferred_type in PARENT_CANDIDATE_TYPES
+        and profile.null_percentage <= MAX_PARENT_NULL_PCT
+        and profile.unique_count >= MIN_SMALL_DIMENSION_DISTINCT_COUNT
+        and profile.unique_count < MIN_PARENT_DISTINCT_COUNT
+        and profile.unique_count == profile.non_null_count
+    )
 
 
 def _table_name_variants(table_name: str) -> set[str]:
@@ -415,7 +431,7 @@ def infer_relationships(
                     continue
 
                 source_profile = source_profile_for(table_name, column_name)
-                if _is_parent_candidate(source_profile):
+                if _is_parent_candidate(source_profile) or _is_small_dimension_candidate(source_profile):
                     parent_candidates.append((table_name, column_name, source_profile))
             except Exception:
                 continue  # malformed profiles/columns are safely excluded
@@ -543,6 +559,16 @@ def _evaluate_pair(
         return None
 
     name_sim = name_similarity(parent_table, parent_column, child_table, child_column)
+
+    # Small lookup dimensions (region, currency, language, category) are valid
+    # parent keys too. Admit them only with strong containment AND semantic
+    # agreement so coincidental low-cardinality overlap is not promoted.
+    if parent_profile.unique_count < MIN_PARENT_DISTINCT_COUNT:
+        if containment_result.containment < MIN_SMALL_DIMENSION_CONTAINMENT:
+            return None
+        if name_sim < MIN_SMALL_DIMENSION_NAME_SIMILARITY:
+            return None
+
     type_score = type_exactness(parent_profile.inferred_type, child_profile.inferred_type)
     null_rate_score = 1.0 - (child_profile.null_percentage / 100.0)
 
@@ -571,6 +597,7 @@ def _evaluate_pair(
     evidence = {
         "parent_uniqueness": round(parent_profile.unique_count / parent_profile.non_null_count, 6),
         "parent_distinct_count": parent_profile.unique_count,
+        "parent_candidate_class": ("small_dimension_key" if parent_profile.unique_count < MIN_PARENT_DISTINCT_COUNT else "standard_unique_key"),
         "parent_null_percentage": parent_profile.null_percentage,
         "child_distinct_count": child_profile.unique_count,
         "child_uniqueness": round(child_uniqueness, 6),
