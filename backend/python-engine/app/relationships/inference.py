@@ -488,7 +488,14 @@ def _source_column_data(
     non_missing_mask = ~(null_mask | empty_mask | whitespace_mask)
 
     if source_counts is None:
-        source_counts = Counter(source_values.loc[non_missing_mask].tolist())
+        # pandas value_counts performs the grouping in native code and avoids
+        # materializing a Python list of every non-missing source value.
+        counts = source_values.loc[non_missing_mask].value_counts(
+            dropna=False, sort=False
+        )
+        source_counts = Counter({
+            str(value): int(count) for value, count in counts.items()
+        })
 
     non_null_count = sum(source_counts.values())
     null_count = int(null_mask.sum())
