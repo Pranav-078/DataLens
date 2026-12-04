@@ -903,6 +903,7 @@ def _infer_composite_relationships(
         parent_profiles = profiles_by_table[parent_table]
         parent_columns: list[str] = []
         parent_data_by_column: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        parent_value_sets: dict[str, set[str]] = {}
         for column_name in parent_frame.columns:
             profile = parent_profiles.get(column_name)
             if profile is None or profile.inferred_type not in PRIMARY_KEY_DIAGNOSTIC_TYPES:
@@ -912,6 +913,7 @@ def _infer_composite_relationships(
             non_missing_values = values[mask]
             if len(non_missing_values) < MIN_COMPOSITE_KEY_ROWS:
                 continue
+            parent_value_sets[column_name] = set(non_missing_values.tolist())
             # Components that are already complete single-column keys do not
             # need a composite alternative.
             if len(set(non_missing_values.tolist())) == len(parent_frame):
@@ -930,6 +932,7 @@ def _infer_composite_relationships(
             child_profiles = profiles_by_table[child_table]
 
             options_by_parent_column: dict[str, list[tuple[str, float, float, np.ndarray, np.ndarray]]] = {}
+            child_value_sets: dict[str, set[str]] = {}
             for parent_column in parent_columns:
                 parent_type = parent_profiles[parent_column].inferred_type
                 options: list[tuple[str, float, float, np.ndarray, np.ndarray]] = []
@@ -947,6 +950,13 @@ def _infer_composite_relationships(
                     # Keep the normalized source arrays with the option so
                     # the inner mapping loop avoids repeated cache lookups.
                     child_values, child_mask = source_column_data(child_table, child_column)
+                    if child_column not in child_value_sets:
+                        child_value_sets[child_column] = set(child_values[child_mask].tolist())
+                    # A composite tuple can only match when every mapped component
+                    # shares at least one non-missing value. This exact zero-overlap
+                    # prefilter is safe; it does not impose a lossy per-column ratio.
+                    if not parent_value_sets[parent_column].intersection(child_value_sets[child_column]):
+                        continue
                     options.append((
                         child_column,
                         name_score,
