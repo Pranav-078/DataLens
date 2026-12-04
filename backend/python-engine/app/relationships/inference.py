@@ -1338,6 +1338,7 @@ def infer_relationships(
     best_by_child: dict[tuple[str, str], RelationshipCandidate] = {}
     runners_up: dict[tuple[str, str], list[dict[str, Any]]] = {}
     evaluated_pairs = 0
+    disjoint_value_pairs = 0
     for parent_table, parent_column, parent_profile in parent_candidates:
         parent_pair_started = perf_counter()
         pairs_before = evaluated_pairs
@@ -1359,6 +1360,16 @@ def infer_relationships(
                     child_trim_whitespace, child_case_variation = normalization_flags_for(
                         child_table, child_column
                     )
+                    if not (
+                        parent_trim_whitespace
+                        or child_trim_whitespace
+                        or parent_case_variation
+                        or child_case_variation
+                    ) and parent_value_counts[(parent_table, parent_column)].keys().isdisjoint(child_counts.keys()):
+                        # Exact zero overlap cannot yield a relationship when no
+                        # normalization is permitted. Skip expensive scoring safely.
+                        disjoint_value_pairs += 1
+                        continue
 
                     evaluated_pairs += 1
                     candidate = _evaluate_pair(
@@ -1444,9 +1455,10 @@ def infer_relationships(
         r.parent_columns or (r.parent_column,),
     ))
     _LOGGER.info(
-        "relationship inference complete parents=%d candidate_pairs=%d cached_columns=%d relationships=%d parent_candidate_errors=%d candidate_pair_errors=%d elapsed_ms=%.1f",
+        "relationship inference complete parents=%d candidate_pairs=%d disjoint_value_pairs=%d cached_columns=%d relationships=%d parent_candidate_errors=%d candidate_pair_errors=%d elapsed_ms=%.1f",
         len(parent_candidates),
         evaluated_pairs,
+        disjoint_value_pairs,
         len(source_data_cache),
         len(results),
         parent_candidate_errors,
