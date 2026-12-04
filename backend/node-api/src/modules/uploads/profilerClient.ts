@@ -207,8 +207,16 @@ function isProfileAggregatedIssue(value: unknown): value is ProfileAggregatedIss
     typeof v.title === "string" &&
     typeof v.description === "string" &&
     typeof v.affectedRows === "number" &&
+    Number.isFinite(v.affectedRows) &&
+    v.affectedRows >= 0 &&
     typeof v.totalRows === "number" &&
+    Number.isFinite(v.totalRows) &&
+    v.totalRows >= 0 &&
+    v.affectedRows <= v.totalRows &&
     typeof v.affectedPercentage === "number" &&
+    Number.isFinite(v.affectedPercentage) &&
+    v.affectedPercentage >= 0 &&
+    v.affectedPercentage <= 100 &&
     Array.isArray(v.examples) &&
     v.examples.every((example) => typeof example === "string") &&
     typeof v.evidence === "object" &&
