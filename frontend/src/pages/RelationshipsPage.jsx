@@ -46,6 +46,7 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
     ? item.childColumns : Array.isArray(item.evidence?.child_columns) ? item.evidence.child_columns : [item.childColumn]
   ).filter(Boolean);
   const isComposite = parentColumns.length > 1 || childColumns.length > 1;
+  const isAmbiguous = item.evidence?.verification_level === "ambiguous_inferred";
   const scalarEvidence = Object.entries(item.evidence || {}).filter(([, value]) =>
     value === null || ["string", "number", "boolean"].includes(typeof value)
   );
@@ -71,7 +72,7 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
     </div>
     <div className="rel-inspector-badges">
       <span className={"rel-confidence " + bandClass(item.confidenceBand)}>{humanize(item.confidenceBand || "candidate")} confidence</span>
-      <span className="rel-inferred-badge">{isComposite ? "Composite foreign key" : humanize(item.evidence?.verification_level || "inferred") + " · " + (item.evidence?.relationship_shape === "one_to_one" ? "1 to 1" : "1 to many")}</span>
+      <span className="rel-inferred-badge">{isAmbiguous ? (isComposite ? "Ambiguous composite mapping" : "Ambiguous relationship") : isComposite ? "Composite foreign key" : humanize(item.evidence?.verification_level || "inferred") + " · " + (item.evidence?.relationship_shape === "one_to_one" ? "1 to 1" : "1 to many")}</span>
     </div>
     <div className="rel-inspector-metrics">
       <Metric title="CONFIDENCE" value={percent(item.confidence)} note="Heuristic score, not a probability"/>
@@ -102,7 +103,7 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
     {alternatives.length > 0 && <section className="rel-inspector-section">
       <h3>Alternative parent candidates</h3>
       <div className="rel-alternative-list">{alternatives.map((candidate, index) => <div key={index}>
-        <span>{candidate.parent_table}.{candidate.parent_column}</span><strong>{percent(candidate.confidence)}</strong>
+        <span>{candidate.parent_table}.{Array.isArray(candidate.parent_columns) ? candidate.parent_columns.join(" + ") : candidate.parent_column}</span><strong>{percent(candidate.confidence)}</strong>
       </div>)}</div>
     </section>}
     <div className="rel-review-actions">
