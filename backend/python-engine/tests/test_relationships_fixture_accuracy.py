@@ -58,7 +58,38 @@ def _actual_relationships(tables: dict[str, pd.DataFrame]) -> set[tuple[str, str
     return {
         (item.parent_table, item.parent_column, item.child_table, item.child_column)
         for item in inferred
+        if item.evidence.get("relationship_type") != "composite_foreign_key"
     }
+
+
+def _expected_composite_relationships() -> set[tuple[str, tuple[str, ...], str, tuple[str, ...]]]:
+    manifest = json.loads(GROUND_TRUTH_PATH.read_text(encoding="utf-8"))
+    return {
+        (
+            item["to_table"], tuple(item["to_columns"]),
+            item["from_table"], tuple(item["from_columns"]),
+        )
+        for item in manifest.get("composite_foreign_keys", [])
+    }
+
+
+def _actual_composite_relationships(
+    tables: dict[str, pd.DataFrame],
+) -> tuple[set[tuple[str, tuple[str, ...], str, tuple[str, ...]]], list]:
+    profiles = DataProfiler().profile(tables)
+    inferred = infer_relationships(tables, profiles.tables)
+    candidates = [
+        item for item in inferred
+        if item.evidence.get("relationship_type") == "composite_foreign_key"
+    ]
+    actual = {
+        (
+            item.parent_table, tuple(item.parent_columns),
+            item.child_table, tuple(item.child_columns),
+        )
+        for item in candidates
+    }
+    return actual, candidates
 
 
 def _expected_relationships_with_valid_parent_keys(
@@ -192,3 +223,21 @@ def test_schema_drift_fixture_preserves_many_to_many_bridges():
 def test_fixture_ground_truth_declares_two_many_to_many_bridges():
     manifest = json.loads(GROUND_TRUTH_PATH.read_text(encoding="utf-8"))
     assert len(manifest["many_to_many_bridges"]) == 2
+
+def test_composite_fixture_detects_exact_ordered_foreign_key_and_preserves_orphan_evidence():
+    tables = _load_fixture_version("v4_composite")
+    expected = _expected_composite_relationships()
+    actual, candidates = _actual_composite_relationships(tables)
+
+    assert actual == expected, (
+        f"Composite relationship precision/recall mismatch. "
+        f"Missing={sorted(expected - actual)}; unexpected={sorted(actual - expected)}"
+    )
+    assert len(candidates) == 1
+    relationship = candidates[0]
+    assert relationship.evidence["parent_tuple_is_unique"] is True
+    assert relationship.evidence["child_partial_null_tuple_rows"] == 1
+    assert relationship.evidence["unmatched_child_rows"] == 1
+    assert relationship.orphan_examples == ["1 | P0"]
+    assert relationship.evidence["tuple_containment"] > 0.9
+
