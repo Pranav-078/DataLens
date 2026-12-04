@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import logging
 import sys
 import tempfile
 import time
@@ -19,6 +20,13 @@ sys.path.insert(0, str(ROOT / "backend" / "python-engine"))
 
 from app.relationships.inference import infer_many_to_many_relationships, infer_relationships  # noqa: E402
 from datasage_profiler.engine import DataProfiler  # noqa: E402
+
+
+_profiler_logger = logging.getLogger("datasage-profiler")
+_profiler_logger.setLevel(logging.INFO)
+if not _profiler_logger.handlers:
+    _profiler_logger.addHandler(logging.StreamHandler())
+_profiler_logger.propagate = False
 
 
 CASES = (
