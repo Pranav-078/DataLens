@@ -18,18 +18,16 @@ import type { ProfileRelationship } from "../uploads/profilerClient.js";
  * Each non-referential dimension's score is computed from a WEIGHTED
  * AVERAGE of affectedPercentage across that dimension's already-aggregated
  * QualityIssue-shaped records (weighted by each issue's own totalRows).
- * This is NOT the same as an exact, deduplicated row-level applicability
- * count — if two different issue types in the same dimension both flag
- * overlapping rows in the same table, those rows are effectively counted
- * twice toward that dimension's degradation, because each issue's
- * affectedPercentage is computed independently and the average doesn't
- * know the two issues share rows. This was a known, accepted simplification
- * from the original Phase 0 architecture review (full row-level dedup
- * would require tracking which exact rows each issue touches across issue
- * types, which the current QualityIssue schema does not retain — it keeps
- * capped example row_uids, not the full set). It's unlikely to swing a
- * score by more than a few points in practice, but it is a real,
- * documented approximation, not an oversight.
+ * This is NOT an exact, deduplicated row-level applicability count.
+ * The issue records do not retain the complete set of affected row IDs
+ * (only capped examples), so overlap between different issue types cannot
+ * be determined here. The weighted mean can therefore overstate or
+ * understate the true percentage of unique affected rows depending on
+ * how issue row sets overlap and how many issue groups are present. It is
+ * an issue-rate summary, not a row-union metric; callers and UI must not
+ * describe it as the percentage of distinct rows affected. Exact row-union
+ * scoring requires retaining or computing row membership before those
+ * identities are discarded.
  */
 
 // ── Phase 2 design weights — see docs/phase2.md for the full writeup.
