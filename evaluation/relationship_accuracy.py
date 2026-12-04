@@ -69,6 +69,58 @@ def expected_relationships(
     return expected
 
 
+def _is_valid_composite_parent_key(
+    frame: pd.DataFrame, columns: list[str]
+) -> bool:
+    if len(columns) not in (2, 3) or len(set(columns)) != len(columns):
+        return False
+    if len(frame) < 20 or any(column not in frame.columns for column in columns):
+        return False
+    values = frame[columns].astype("string")
+    normalized = values.apply(lambda series: series.str.strip().str.casefold())
+    missing_tokens = {"", "null", "na", "n/a", "nan", "none"}
+    valid = values.notna() & ~normalized.isin(missing_tokens)
+    if not bool(valid.all().all()):
+        return False
+    tuples = zip(*(values[column].tolist() for column in columns))
+    return len(set(tuples)) == len(frame)
+
+
+def expected_composite_relationships(
+    manifest: dict[str, Any], tables: dict[str, pd.DataFrame]
+) -> set[tuple[str, ...]]:
+    expected: set[tuple[str, ...]] = set()
+    for item in manifest.get("composite_foreign_keys", []):
+        parent_table = item["to_table"]
+        child_table = item["from_table"]
+        parent_columns = item["to_columns"]
+        child_columns = item["from_columns"]
+        if parent_table not in tables or child_table not in tables:
+            continue
+        if len(parent_columns) != len(child_columns):
+            continue
+        if any(column not in tables[child_table].columns for column in child_columns):
+            continue
+        if not _is_valid_composite_parent_key(tables[parent_table], parent_columns):
+            continue
+        expected.add((
+            parent_table,
+            json.dumps(parent_columns, separators=(",", ":")),
+            child_table,
+            json.dumps(child_columns, separators=(",", ":")),
+        ))
+    return expected
+
+
+def _composite_relationship_key(item: Any) -> tuple[str, ...]:
+    return (
+        item.parent_table,
+        json.dumps(list(item.parent_columns), separators=(",", ":")),
+        item.child_table,
+        json.dumps(list(item.child_columns), separators=(",", ":")),
+    )
+
+
 def _many_to_many_key(item: dict[str, Any]) -> tuple[str, ...]:
     endpoints = sorted([
         (item["left_parent_table"], item["left_parent_column"], item["left_bridge_column"]),
@@ -137,7 +189,29 @@ def main() -> int:
     actual = {
         (item.parent_table, item.parent_column, item.child_table, item.child_column)
         for item in inferred
+        if item.evidence.get("relationship_type") != "composite_foreign_key"
     }
+    expected_composite = expected_composite_relationships(manifest, tables)
+    actual_composite = {
+        _composite_relationship_key(item)
+        for item in inferred
+        if item.evidence.get("relationship_type") == "composite_foreign_key"
+    }
+    composite_relationships = [
+        {
+            "parent_table": item.parent_table,
+            "parent_columns": list(item.parent_columns),
+            "child_table": item.child_table,
+            "child_columns": list(item.child_columns),
+            "confidence": item.confidence,
+            "verification_level": item.evidence.get("verification_level"),
+            "orphan_count": item.orphan_count,
+            "orphan_percentage": item.orphan_percentage,
+            "evidence": item.evidence,
+        }
+        for item in inferred
+        if item.evidence.get("relationship_type") == "composite_foreign_key"
+    ]
     many_to_many = infer_many_to_many_relationships(tables, inferred)
     expected_many_to_many = expected_many_to_many_relationships(manifest, tables, expected)
     actual_many_to_many = {_many_to_many_key(item) for item in many_to_many}
@@ -157,6 +231,15 @@ def main() -> int:
     report["foreign_key_negative_class_denominator"] = (
         "all directed cross-table column pairs in the supplied dataset"
     )
+    report["composite_foreign_key_metrics"] = evaluate_relationship_sets(
+        expected_composite, actual_composite
+    )
+    report["composite_foreign_key_negative_class_denominator"] = (
+        "not calculated: the ordered 2-3 column mapping universe is combinatorial "
+        "and no exhaustive negative-class universe is currently declared"
+    )
+    report["composite_foreign_key_relationships"] = composite_relationships
+    report["composite_foreign_key_count"] = len(composite_relationships)
     report["many_to_many_metrics"] = evaluate_relationship_sets(
         expected_many_to_many, actual_many_to_many
     )
