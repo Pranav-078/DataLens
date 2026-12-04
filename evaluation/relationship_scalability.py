@@ -22,7 +22,7 @@ from app.relationships.inference import infer_many_to_many_relationships, infer_
 from datasage_profiler.engine import DataProfiler  # noqa: E402
 
 
-_profiler_logger = logging.getLogger("datasage-profiler")
+_profiler_logger = logging.getLogger("datasage_profiler")
 _profiler_logger.setLevel(logging.INFO)
 if not _profiler_logger.handlers:
     _profiler_logger.addHandler(logging.StreamHandler())
