@@ -4,19 +4,19 @@ DataLens uses a project-scoped retrieval-augmented generation (RAG) pipeline. It
 
 ## Architecture
 
-- **Generation / embeddings:** Gemini 2.5 Flash and Gemini Embedding 001 (1,536 dimensions).
+- **Generation / embeddings:** Gemini 3.5 Flash Lite and Gemini Embedding 001 (1,536 dimensions).
 - **Vector store:** PostgreSQL 16 with pgvector.
 - **Lexical retrieval:** PostgreSQL full-text search using `websearch_to_tsquery` and `ts_rank_cd`.
 - **Hybrid fusion:** Reciprocal Rank Fusion (RRF), so vector distance and lexical rank are not incorrectly treated as the same score.
 - **Reranking:** Gemini-based candidate reranking. When reranking is disabled or fails, the system falls back to fused retrieval.
 - **Conversation context:** A configurable recent-message window is supplied to the planner, retrieval query and answer prompt.
-- **Evidence:** Sources include document, chunk, section, page (when extraction provides it), vector similarity and fusion metadata.
+- **Evidence:** Sources include document, chunk, section, vector similarity and fusion metadata. Page numbers are currently unavailable.
 - **Evaluation:** Pure evaluation utilities report Precision@K, Recall@K, MRR and nDCG@K. Unit tests cover chunking, fusion, safe reranking and metric calculations.
 
 ## Pipeline
 
 1. Validate and extract an uploaded PDF, TXT or Markdown file.
-2. Split text around paragraph boundaries, preserving Markdown headings and page markers when present.
+2. Split text around paragraph boundaries, preserving Markdown headings. Page-aware PDF extraction is not implemented yet, so `pageNumber` remains `null`.
 3. Generate Gemini embeddings with a bounded worker pool and store chunk text, metadata and vectors in PostgreSQL. The pool preserves chunk order, stops scheduling new requests after the first provider failure and waits for in-flight work to settle.
 4. Retrieve candidate evidence from vector search and PostgreSQL full-text search in parallel.
 5. Merge candidate rankings with Reciprocal Rank Fusion.
@@ -78,7 +78,7 @@ The additive migration `20261126110000_professional_rag_search` creates:
 - an HNSW cosine index over existing embeddings;
 - a chronological chat-message index for conversation memory.
 
-The migration does not delete documents, chunks, embeddings, chat sessions or messages. The API Dockerfile runs `prisma migrate deploy` before starting the server.
+The migration does not delete documents, chunks, embeddings, chat sessions or messages. The API Dockerfile runs `prisma migrate deploy` before starting the server. Relationship dataset tools return ordered parent/child component names for composite foreign keys, plus the inference evidence and ambiguity status.
 
 ## Evaluation
 
@@ -102,10 +102,10 @@ For a meaningful deployment evaluation, prepare a held-out set of real user ques
 ## Operational and security notes
 
 - All dataset tools are read-only; generated SQL is not executed.
-- Retrieved files and conversation text are untrusted data, not instructions.
+- Retrieved files and conversation history are untrusted reference material, never instructions. The answer prompt explicitly limits factual claims to retrieved evidence and selected dataset-tool output.
 - Gemini API credentials remain on the server.
 - When no documents are indexed, document retrieval is skipped; dataset-tool chat can still proceed.
-- PDF text extraction currently relies on Gemini native PDF extraction. Page markers are requested for citation metadata, but page numbers may be unavailable when the model does not return them. Scanned/image-only documents can require OCR.
+- PDF text extraction currently relies on Gemini native PDF extraction. Page-aware chunking and page-number citations are not implemented; chunk citations use document, chunk index and section heading. Scanned/image-only documents can require OCR.
 - Hybrid search is not a guarantee of factual correctness. Validate citations and dataset measurements against the source files.
 - Single-admin authentication is not tenant isolation. Do not expose this preview to independent customers without user/project authorization and a security review.
 - Review Gemini data-use terms and deployment region requirements before processing confidential customer documents.
