@@ -121,7 +121,7 @@ function computeIssueDimension(
       issue.totalRows < 0
     ) {
       throw new RangeError(
-        \`Invalid quality issue scoring inputs for \${issue.tableName}.\${issue.columnName ?? "*"} (\${issue.issueType})\`
+        `Invalid quality issue scoring inputs for ${issue.tableName}.${issue.columnName ?? "*"} (${issue.issueType})`
       );
     }
   }
