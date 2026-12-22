@@ -5,6 +5,7 @@ import {
   Workflow, X
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import SqlJoinPreview from "../components/relationships/SqlJoinPreview";
 import {
   getVersionRelationships, rebuildVersionRelationships, updateVersionRelationshipStatus, getApiError
 } from "../services/api";
@@ -106,6 +107,7 @@ function EvidencePanel({ item, onUpdateStatus, isUpdating }) {
         <span>{candidate.parent_table}.{Array.isArray(candidate.parent_columns) ? candidate.parent_columns.join(" + ") : candidate.parent_column}</span><strong>{percent(candidate.confidence)}</strong>
       </div>)}</div>
     </section>}
+    <SqlJoinPreview parentTable={item.parentTable} childTable={item.childTable} parentColumns={parentColumns} childColumns={childColumns} status={item.status}/>
     <div className="rel-review-actions">
       {item.status !== "confirmed" && <button type="button" className="primary-button" disabled={isUpdating} onClick={() => onUpdateStatus(item.id, "confirmed")}>
         {isUpdating ? "Saving…" : "Confirm relationship"}
