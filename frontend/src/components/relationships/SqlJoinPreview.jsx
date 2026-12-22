@@ -4,10 +4,6 @@ import "./SqlJoinPreview.css";
 
 const quoteIdentifier = value => `"${String(value).replaceAll('"', '""')}"`;
 
-const quoteQualifiedIdentifier = value => String(value)
-  .split(".")
-  .map(part => quoteIdentifier(part))
-  .join(".");
 
 export default function SqlJoinPreview({
   parentTable,
@@ -32,8 +28,8 @@ export default function SqlJoinPreview({
 
     return [
       "SELECT c.*",
-      `FROM ${quoteQualifiedIdentifier(parentTable)} AS p`,
-      `${joinType} JOIN ${quoteQualifiedIdentifier(childTable)} AS c`,
+      `FROM ${quoteIdentifier(parentTable)} AS p`,
+      `${joinType} JOIN ${quoteIdentifier(childTable)} AS c`,
       `  ON ${conditions.trimStart()}`,
       "LIMIT 100;"
     ].join("\n");
