@@ -1,0 +1,106 @@
+.sql-join-preview {
+  border: 1px solid var(--border-color, #e4eae5);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--panel-muted, #fafcf9);
+}
+.sql-join-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sql-join-heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.sql-join-heading p {
+  margin: 5px 0 0;
+  color: var(--muted-text, #7d8b82);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.sql-join-type {
+  display: grid;
+  gap: 4px;
+  color: var(--muted-text, #7d8b82);
+  font-size: 9px;
+}
+.sql-join-type select {
+  min-width: 92px;
+  border: 1px solid var(--border-color, #dce5dd);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--panel-bg, #fff);
+  color: inherit;
+  font: inherit;
+}
+.sql-join-code {
+  overflow: auto;
+  margin: 11px 0 8px;
+  padding: 12px;
+  border: 1px solid #263b32;
+  border-radius: 8px;
+  background: #101d19;
+  color: #d7e8dc;
+  font-size: 10px;
+  line-height: 1.65;
+  white-space: pre;
+}
+.sql-join-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted-text, #7d8b82);
+  font-size: 9px;
+}
+.sql-join-actions .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sql-join-actions .secondary-button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.sql-join-caveat,
+.sql-join-unavailable {
+  margin-top: 9px;
+  color: var(--muted-text, #7d8b82);
+  font-size: 9px;
+  line-height: 1.55;
+}
+.sql-join-caveat {
+  padding: 8px 9px;
+  border: 1px solid #dce7ed;
+  border-radius: 7px;
+  background: #f5f9fb;
+  color: #617d8d;
+}
+html[data-theme="dark"] .sql-join-preview {
+  background: #14221f;
+  border-color: #2a3d36;
+}
+html[data-theme="dark"] .sql-join-heading p,
+html[data-theme="dark"] .sql-join-actions,
+html[data-theme="dark"] .sql-join-caveat,
+html[data-theme="dark"] .sql-join-unavailable {
+  color: #9aada4;
+}
+html[data-theme="dark"] .sql-join-type select {
+  background: #0f1b19;
+  border-color: #34483e;
+  color: #e0ebe4;
+}
+html[data-theme="dark"] .sql-join-caveat {
+  background: #17242a;
+  border-color: #354d59;
+  color: #a6bfcb;
+}
+@media (max-width: 520px) {
+  .sql-join-heading { flex-direction: column; }
+  .sql-join-type { grid-template-columns: auto 1fr; align-items: center; }
+}
