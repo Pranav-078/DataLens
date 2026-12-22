@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+      - feature/pro-data-workflows
   pull_request:
     branches:
       - main
+      - audit/phase1-project-baseline
   workflow_dispatch:
 
 permissions:
